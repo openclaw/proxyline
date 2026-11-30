@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.
+
 ## 0.4.3 - 2026-11-15
 
 **Highlights:** Security fix: caller-supplied Node agents now preserve local Unix socket and Windows named pipe routing, keeping request data away from network proxies.
