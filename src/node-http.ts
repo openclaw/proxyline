@@ -1,4 +1,4 @@
-import { ConnectResponseReader } from "./connect-response.js";
+import { connectFailureMessage, ConnectResponseReader } from "./connect-response.js";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -776,7 +776,7 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
       if (head === undefined) return;
       const { statusLine, tail: tunneledBytes } = head;
       if (!isSuccessfulConnectStatus(statusLine)) {
-        fail(new ProxylineError("CONNECT_FAILED", statusLine || "proxy returned an invalid CONNECT response"));
+        fail(new ProxylineError("CONNECT_FAILED", connectFailureMessage(statusLine)));
         return;
       }
       cleanupProxyHandshakeListeners();

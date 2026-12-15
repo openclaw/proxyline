@@ -1,6 +1,12 @@
 const MAX_HEADER_BYTES = 16 * 1024;
 const TERMINATOR = "\r\n\r\n";
 
+/** A proxy can put arbitrary text in a status line. Keep only the protocol and code in errors. */
+export function connectFailureMessage(statusLine: string): string {
+  const status = /^HTTP\/1\.[01] \d{3}(?= |$)/.exec(statusLine)?.[0];
+  return status === undefined ? "proxy returned an invalid CONNECT response" : `proxy returned ${status}`;
+}
+
 /** Incrementally consumes a single proxy response head, preserving the first tunnel bytes. */
 export class ConnectResponseReader {
   #partial: Buffer | undefined;

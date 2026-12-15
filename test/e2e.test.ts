@@ -2986,6 +2986,32 @@ test("CONNECT helpers reject malformed success status codes", async () => {
   }
 });
 
+test("CONNECT errors omit peer-supplied reason phrases and malformed status lines", async () => {
+  const detail = "proxy-response-detail";
+  for (const [line, expected] of [
+    [`HTTP/1.1 407 ${detail}`, /HTTP\/1\.1 407/],
+    [`invalid ${detail}`, /invalid CONNECT response/],
+  ] as const) {
+    await withConnectRecorder(async (proxyUrl, authorities) => {
+      const check = (error: unknown): boolean => {
+        assert.ok(error instanceof ProxylineError);
+        assert.equal(error.code, "CONNECT_FAILED");
+        assert.match(error.message, expected);
+        assert.ok(!error.message.includes(detail));
+        return true;
+      };
+      await assert.rejects(openProxyConnectTunnel({ proxyUrl, targetHost: "target.test", targetPort: 443 }), check);
+      const handle = installGlobalProxy({ mode: "managed", proxyUrl });
+      try {
+        await assert.rejects(readHttps("https://target.test/"), check);
+      } finally {
+        handle.stop();
+      }
+      assert.deepEqual(authorities, ["target.test:443", "target.test:443"]);
+    }, line);
+  }
+});
+
 test("CONNECT helper rejects non-2xx proxy responses", async () => {
   await withConnectRecorder(async (proxyUrl) => {
     await assert.rejects(
@@ -2995,7 +3021,7 @@ test("CONNECT helper rejects non-2xx proxy responses", async () => {
         targetPort: 443,
         timeoutMs: 1_000,
       }),
-      /HTTP\/1\.1 403 Forbidden/,
+      /HTTP\/1\.1 403/,
     );
   });
 });

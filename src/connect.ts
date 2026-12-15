@@ -1,4 +1,4 @@
-import { ConnectResponseReader } from "./connect-response.js";
+import { connectFailureMessage, ConnectResponseReader } from "./connect-response.js";
 import net from "node:net";
 import tls from "node:tls";
 import { connectToProxy, discardProxySocket, type ProxyConnectOptions } from "./proxy-socket.js";
@@ -168,7 +168,7 @@ export async function openProxyConnectTunnel(
       if (head === undefined) return;
       const { statusLine, tail: tunneledBytes } = head;
       if (!isSuccessfulConnectStatus(statusLine)) {
-        fail(new Error(statusLine || "proxy returned an invalid CONNECT response"));
+        fail(new Error(connectFailureMessage(statusLine)));
         return;
       }
 

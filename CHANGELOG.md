@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Omit proxy-supplied reason phrases from raw CONNECT and Node HTTPS handshake errors while preserving the HTTP status code.
+
 - A TLS proxy that closes before its handshake completes now rejects CONNECT without raising an uncaught socket error.
 
 - Ambient Node agents read only connection controls used by the selected proxy protocol when caching a child agent.
