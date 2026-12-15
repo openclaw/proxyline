@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { withProxyEnv } from "./support/proxy-env.js";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import test from "node:test";
 import type { Dispatcher } from "undici";
 import {
@@ -887,6 +888,45 @@ test("CONNECT helper rejects unsupported proxy schemes with the documented code"
     (error: unknown) =>
       error instanceof ProxylineError && error.code === "UNSUPPORTED_PROXY_PROTOCOL",
   );
+});
+
+test("failed agent cleanup keeps the handle unavailable and retries only unfinished resources", () => {
+  const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const original = http.request;
+  const handle = installProxyline(options);
+  const plain = http.globalAgent;
+  const secure = https.globalAgent;
+  const destroyPlain = plain.destroy.bind(plain);
+  const destroySecure = secure.destroy.bind(secure);
+  const failure = new Error("failed to destroy HTTP agent");
+  let fail = true;
+  let plainCalls = 0;
+  let secureCalls = 0;
+  try {
+    plain.destroy = () => {
+      plainCalls++;
+      if (fail) {
+        assert.throws(() => installProxyline({ ...options, ifActive: "reuse-compatible" }), { code: "RUNTIME_ALREADY_ACTIVE" });
+        throw failure;
+      }
+      destroyPlain();
+    };
+    secure.destroy = () => { secureCalls++; destroySecure(); };
+    assert.throws(() => handle.stop(), error => error === failure);
+    assert.equal(http.request, original);
+    assert.deepEqual([plainCalls, secureCalls], [1, 1]);
+    assert.throws(() => installProxyline({ ...options, ifActive: "reuse-compatible" }), { code: "RUNTIME_ALREADY_ACTIVE" });
+    fail = false;
+    handle.stop();
+    handle.stop();
+    assert.deepEqual([plainCalls, secureCalls], [2, 1]);
+    installProxyline(options).stop();
+  } finally {
+    fail = false;
+    plain.destroy = destroyPlain;
+    secure.destroy = destroySecure;
+    handle.stop();
+  }
 });
 
 test("partial installation rolls back a read-only global and permits a retry", () => {

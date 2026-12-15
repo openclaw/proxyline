@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retry unfinished runtime cleanup after an owned agent throws during stop, and refuse compatible reuse until cleanup completes.
+
 - Preserve the request path when forwarding an Undici request whose origin ends in a slash.
 
 - Allow managed Fetch and Undici dispatchers to open CONNECT tunnels through HTTPS proxies that negotiate HTTP/2.

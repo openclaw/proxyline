@@ -62,6 +62,8 @@ type RuntimeInstall = {
   requestOwner: NodeRequestOwner;
   restore: Array<() => void>;
   restorePending: boolean;
+  pendingDestruction?: Set<http.Agent | Dispatcher>;
+  destroying?: boolean;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
   undiciOptions: ProxylineUndiciOptions | undefined;
@@ -885,7 +887,7 @@ function installRuntime(
 
 function stopRuntime(runtime: RuntimeInstall): void {
   const state = runtimeState();
-  if (state.runtime !== runtime) {
+  if (state.runtime !== runtime || runtime.destroying) {
     return;
   }
   const errors: unknown[] = [];
@@ -903,11 +905,27 @@ function stopRuntime(runtime: RuntimeInstall): void {
     throw new AggregateError(errors, "Failed to restore Proxyline globals.");
   }
   runtime.requestOwner.closed = true;
-  for (const agent of runtime.requestOwner.agents) agent.destroy();
+  runtime.pendingDestruction ??= new Set<http.Agent | Dispatcher>([
+    ...runtime.requestOwner.agents, runtime.installedDispatcher, runtime.nodeHttpAgent, runtime.nodeHttpsAgent,
+  ]);
+  // Request close listeners must not race teardown for ownership of these agents.
   runtime.requestOwner.agents.clear();
-  void runtime.installedDispatcher.destroy();
-  runtime.nodeHttpAgent.destroy();
-  runtime.nodeHttpsAgent.destroy();
+  runtime.restorePending = true;
+  runtime.destroying = true;
+  try {
+    for (const resource of runtime.pendingDestruction) {
+      try {
+        void resource.destroy();
+        runtime.pendingDestruction.delete(resource);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  } finally {
+    runtime.destroying = false;
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 0) throw new AggregateError(errors, "Failed to destroy Proxyline resources.");
   delete state.runtime;
   delete state.handle;
 }
