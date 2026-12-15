@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Close outstanding Node request agents when stopping or replacing an installation, including stalled CONNECT handshakes.
+
 - Release the per-request proxy agent when Node rejects a request during construction.
 
 - Read routing and observer options before replacing a live installation, and keep their values stable for the handle lifetime.

@@ -20,6 +20,8 @@ export type NodeHttpRequestOptions = http.RequestOptions & https.RequestOptions 
   agent?: http.Agent | false;
 };
 
+export type NodeRequestOwner = { agents: Set<http.Agent>; closed: boolean };
+
 type NodeHttpMethod = typeof http.request;
 type NodeAgentFactory = (options: NodeHttpRequestOptions) => http.Agent;
 type NodeAgentOptions = http.AgentOptions & https.AgentOptions;
@@ -159,8 +161,10 @@ function preserveDestinationTlsIdentity(
 export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
   originalMethod: TMethod,
   createAgent: NodeAgentFactory,
+  owner?: NodeRequestOwner,
 ): TMethod {
   return ((...args: unknown[]) => {
+    if (owner?.closed) return Reflect.apply(originalMethod, undefined, args);
     let url: string | URL | undefined;
     let options: NodeHttpRequestOptions;
     let callback: unknown;
@@ -182,6 +186,10 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
     preserveCallerAgentOptions(options);
     preserveDestinationTlsIdentity(url, options);
     const agent = createAgent(options);
+    owner?.agents.add(agent);
+    const release = () => {
+      if (owner === undefined || owner.agents.delete(agent)) agent.destroy();
+    };
     options.agent = agent;
     delete options.createConnection;
     try {
@@ -189,10 +197,10 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
       const request = url === undefined
         ? originalMethod(options, listener)
         : originalMethod(url, options, listener);
-      request.once("close", () => agent.destroy());
+      request.once("close", release);
       return request;
     } catch (error) {
-      agent.destroy();
+      release();
       throw error;
     }
   }) as TMethod;

@@ -31,6 +31,7 @@ import {
   createDirectNodeAgent,
   createNodeProxyAgent,
   type ProxylineNodeProxyAgent,
+  type NodeRequestOwner,
 } from "./node-http.js";
 import {
   formatUrl,
@@ -58,6 +59,7 @@ type RuntimeInstall = {
   mode: ProxylineOptions["mode"];
   nodeHttpAgent: ProxylineNodeProxyAgent;
   nodeHttpsAgent: ProxylineNodeProxyAgent;
+  requestOwner: NodeRequestOwner;
   restore: Array<() => void>;
   restorePending: boolean;
   proxyCa: string | undefined;
@@ -710,8 +712,17 @@ function installRuntime(
   if (state.runtime !== undefined) {
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
-  const nodeHttpAgent = createNodeProxyAgent(resolver, proxyCa, "http");
-  const nodeHttpsAgent = createNodeProxyAgent(resolver, proxyCa, "https");
+  const requestOwner: NodeRequestOwner = { agents: new Set(), closed: false };
+  const nodeResolver: ProxyResolver = {
+    ...resolver,
+    getProxyForUrl: (...args) => {
+      const route = resolver.getProxyForUrl(...args);
+      if (requestOwner.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+      return route;
+    },
+  };
+  const nodeHttpAgent = createNodeProxyAgent(nodeResolver, proxyCa, "http");
+  const nodeHttpsAgent = createNodeProxyAgent(nodeResolver, proxyCa, "https");
   const originalDispatcher = getGlobalDispatcher();
   const installedDispatcher = new RoutingDispatcher(resolver, {
     proxyCa,
@@ -724,6 +735,7 @@ function installRuntime(
     mode,
     nodeHttpAgent,
     nodeHttpsAgent,
+    requestOwner,
     restore: [],
     restorePending: false,
     proxyCa,
@@ -736,9 +748,9 @@ function installRuntime(
     patchProperty(runtime, https, "globalAgent", nodeHttpsAgent as unknown as typeof https.globalAgent);
     for (const method of ["request", "get"] as const) {
       patchProperty(runtime, http, method, bindNodeHttpMethod(http[method], () =>
-        createNodeProxyAgent(resolver, proxyCa, "http")));
+        createNodeProxyAgent(nodeResolver, proxyCa, "http"), requestOwner));
       patchProperty(runtime, https, method, bindNodeHttpMethod(https[method], () =>
-        createNodeProxyAgent(resolver, proxyCa, "https")));
+        createNodeProxyAgent(nodeResolver, proxyCa, "https"), requestOwner));
     }
     runtime.restore.push(() => {
       if (getGlobalDispatcher() === installedDispatcher) setGlobalDispatcher(originalDispatcher);
@@ -775,6 +787,9 @@ function stopRuntime(runtime: RuntimeInstall): void {
     runtime.restorePending = true;
     throw new AggregateError(errors, "Failed to restore Proxyline globals.");
   }
+  runtime.requestOwner.closed = true;
+  for (const agent of runtime.requestOwner.agents) agent.destroy();
+  runtime.requestOwner.agents.clear();
   void runtime.installedDispatcher.destroy();
   runtime.nodeHttpAgent.destroy();
   runtime.nodeHttpsAgent.destroy();

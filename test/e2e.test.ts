@@ -806,6 +806,25 @@ test("node CONNECT agent clears pending timeouts when req.setTimeout disables th
   });
 });
 
+test("stopping an installation closes a stalled CONNECT from a patched HTTPS request", async () => {
+  await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
+    const handle = installGlobalProxy({ mode: "managed", proxyUrl });
+    const req = https.get("https://example.test/allowed");
+    req.on("error", () => {});
+    try {
+      for (let attempt = 0; attempt < 50 && activeSockets.size === 0; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(activeSockets.size, 1);
+      handle.stop();
+      for (let attempt = 0; attempt < 50 && activeSockets.size > 0; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(activeSockets.size, 0);
+    } finally { req.destroy(); handle.stop(); }
+  });
+});
+
 test("node CONNECT agent destroys pending proxy sockets when the agent is destroyed", async () => {
   await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
     const resolver: ProxyResolver = {

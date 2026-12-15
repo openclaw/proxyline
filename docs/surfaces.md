@@ -18,7 +18,7 @@ Per request, Proxyline:
 3. Sets `servername` to the destination hostname when not already set and the hostname is not an IP literal.
 4. Builds a fresh Proxyline Node agent for the request and assigns it as `options.agent`.
 5. Deletes any `createConnection` override so callers cannot punch through to the kernel directly.
-6. Destroys the per-request proxy agent when the request closes.
+6. Destroys the per-request proxy agent when the request closes or the installation stops.
 
 This means caller agents are not just ignored — the per-request agent is replaced before the original method runs, so even libraries that read `req.agent` after construction see the proxy agent.
 
