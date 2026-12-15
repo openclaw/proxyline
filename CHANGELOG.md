@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read each proxy TLS trust option once when selecting an inline CA or CA file.
+
 - Reject compatible reuse when the installation stops or changes during its compatibility check.
 
 - Detect the caller protocol for dual HTTP/HTTPS helper agents without changing application stack trace settings.

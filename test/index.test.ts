@@ -13,6 +13,7 @@ import {
   openProxyConnectTunnel,
   ProxylineError,
   redactProxyUrl,
+  resolveProxyTlsCa,
   type ProxylineEvent,
 } from "../src/index.js";
 import { ConnectResponseReader } from "../src/connect-response.js";
@@ -932,6 +933,20 @@ test("unreadable replacement callbacks preserve the existing installation", () =
       assert.equal(installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), h);
     }
   } finally { h.stop(); }
+});
+
+test("proxy trust is read once from the selected source", () => {
+  let reads = 0;
+  assert.equal(resolveProxyTlsCa({
+    get ca() { return ++reads === 1 ? "first CA" : "changed CA"; },
+    get caFile(): never { throw new Error("unused file path"); },
+  }), "first CA");
+  assert.equal(reads, 1);
+  reads = 0;
+  assert.equal(resolveProxyTlsCa({
+    get caFile() { return ++reads === 1 ? "package.json" : "missing-proxyline-test-ca.pem"; },
+  }), fs.readFileSync("package.json", "utf8"));
+  assert.equal(reads, 1);
 });
 
 test("compatible reuse rejects an installation changed while reading options", () => {

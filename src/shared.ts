@@ -37,16 +37,10 @@ export function resolveProxyAuthorization(proxy: URL): string | undefined {
 }
 
 export function resolveProxyTlsCa(options: ProxylineTlsOptions | undefined): string | undefined {
-  if (!options) {
-    return undefined;
-  }
-  if (options.ca !== undefined) {
-    return options.ca;
-  }
-  if (options.caFile !== undefined) {
-    return fs.readFileSync(options.caFile, "utf8");
-  }
-  return undefined;
+  const ca = options?.ca;
+  if (ca !== undefined) return ca;
+  const path = options?.caFile;
+  return path === undefined ? undefined : fs.readFileSync(path, "utf8");
 }
 
 export function formatUrl(value: string | URL): string {
