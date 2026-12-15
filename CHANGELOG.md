@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Restore missing or inherited Fetch globals when stopping a proxy installation.
+- Restore missing or inherited Fetch globals on stop or installation rollback, including values held by inherited setters.
 
 - Handle rejected promises from event observers during installation, routing decisions, and shutdown.
 

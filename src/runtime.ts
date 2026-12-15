@@ -1012,18 +1012,52 @@ function resolveUndiciDispatchUrl(options: Dispatcher.DispatchOptions): string |
   }
 }
 
+function inheritedSetter(object: object, key: PropertyKey) {
+  for (let target = Object.getPrototypeOf(object); target !== null; target = Object.getPrototypeOf(target)) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (descriptor) return descriptor.set ? { target, get: descriptor.get, set: descriptor.set } : undefined;
+  }
+  return undefined;
+}
+
 function patchProperty<T extends object, K extends keyof T>(
   runtime: RuntimeInstall, object: T, key: K, installed: T[K],
 ): void {
-  const hadOwn = Object.hasOwn(object, key);
   const previous = object[key];
   if (previous === installed) return;
+  const hadOwn = Object.hasOwn(object, key);
+  const inherited = hadOwn ? undefined : inheritedSetter(object, key);
   let addedOwn = false;
+  let removedOwn = false;
   runtime.restore.push(() => {
-    if (addedOwn && !Object.hasOwn(object, key)) return;
-    if (object[key] !== installed) return;
-    if (addedOwn) delete object[key];
-    else object[key] = previous;
+    if (hadOwn) {
+      if (object[key] === installed) object[key] = previous;
+      return;
+    }
+    if (addedOwn && !removedOwn) {
+      const shadow = Object.getOwnPropertyDescriptor(object, key);
+      if (!shadow || object[key] !== installed) return;
+      if (!shadow.configurable) {
+        object[key] = previous;
+        return;
+      }
+      delete object[key];
+      removedOwn = true;
+    }
+    if (!inherited || Object.hasOwn(object, key)) return;
+    const current = inheritedSetter(object, key);
+    if (current?.target !== inherited.target || current?.get !== inherited.get ||
+        current?.set !== inherited.set || object[key] !== installed) return;
+    try {
+      object[key] = previous;
+    } finally {
+      // The same setter can recreate a shadow while restoring its backing value.
+      const shadow = Object.getOwnPropertyDescriptor(object, key);
+      if (shadow?.configurable) {
+        const value = object[key];
+        if (value === previous || value === installed) delete object[key];
+      }
+    }
   });
   try {
     object[key] = installed;

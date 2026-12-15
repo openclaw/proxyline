@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { withProxyEnv } from "./support/proxy-env.js";
 import { getEventListeners } from "node:events";
 import fs from "node:fs";
@@ -1348,30 +1350,47 @@ test("stop restores missing and inherited Fetch globals", () => {
   }
 });
 
-test("failed installation removes a shadow created by an inherited setter", () => {
+test("restore the backing value and shadow of an inherited setter after stop or rollback", () => {
   const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
   const previous = globalThis.Headers;
   const originalPrototype = Object.getPrototypeOf(globalThis);
   const failure = new Error("setter failed after assignment");
-  const inherited = Object.create(originalPrototype, {
-    Headers: {
-      get: () => previous,
-      set(value: typeof Headers) {
-        Object.defineProperty(globalThis, "Headers", { configurable: true, writable: true, value });
-        throw failure;
+  for (const fail of [false, true]) {
+    let backing = previous;
+    const writes: typeof Headers[] = [];
+    const inherited = Object.create(originalPrototype, {
+      Headers: {
+        get: () => backing,
+        set(value: typeof Headers) {
+          backing = value;
+          writes.push(value);
+          Object.defineProperty(globalThis, "Headers", { configurable: true, writable: true, value });
+          if (fail && value !== previous) throw failure;
+        },
       },
-    },
-  });
-  try {
-    Object.setPrototypeOf(globalThis, inherited);
-    assert(Reflect.deleteProperty(globalThis, "Headers"));
-    assert.throws(() => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" }), error => error === failure);
-    assert.equal(Object.hasOwn(globalThis, "Headers"), false);
-    assert.equal(globalThis.Headers, previous);
-  } finally {
-    Object.setPrototypeOf(globalThis, originalPrototype);
-    Object.defineProperty(globalThis, "Headers", headers);
+    });
+    try {
+      Object.setPrototypeOf(globalThis, inherited);
+      assert(Reflect.deleteProperty(globalThis, "Headers"));
+      const install = () => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+      if (fail) assert.throws(install, error => error === failure);
+      else install().stop();
+      assert.equal(Object.hasOwn(globalThis, "Headers"), false);
+      assert.equal(globalThis.Headers, previous);
+      assert.equal(backing, previous);
+      assert.equal(writes.length, 2);
+      assert.notEqual(writes[0], previous);
+      assert.equal(writes[1], previous);
+    } finally {
+      Object.setPrototypeOf(globalThis, originalPrototype);
+      Object.defineProperty(globalThis, "Headers", headers);
+    }
   }
+});
+
+test("stop restores the value of a permanent writable shadow", () => {
+  const fixture = fileURLToPath(new URL("./support/permanent-global.ts", import.meta.url));
+  execFileSync(process.execPath, ["--import", "tsx", fixture]);
 });
 
 test("failed installation retries pending agent destruction before installing again", () => {
