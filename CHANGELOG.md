@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Close pending direct TLS connections when an Undici dispatcher is destroyed during its handshake.
+
 - Release Undici request signals and report errors through the caller’s handler when routing fails before dispatch.
 
 - Report rejected asynchronous runtime cleanup to the installation’s event observer.

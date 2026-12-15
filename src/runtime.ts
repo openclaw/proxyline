@@ -8,6 +8,7 @@ import tls from "node:tls";
 // The explicit peer entry avoids Bun's builtin while remaining statically bundleable.
 import {
   Agent as UndiciAgent,
+  Client as UndiciClient,
   Dispatcher,
   FormData as UndiciFormData,
   Headers as UndiciHeaders,
@@ -483,14 +484,46 @@ const checkProxyServerIdentity: typeof tls.checkServerIdentity = (hostname, cert
   return tls.checkServerIdentity(normalizedHostname, certificate);
 };
 
+type PoolConnector = Extract<UndiciPool.Options["connect"], (...args: never[]) => unknown>;
+
 // Undici's Agent removes pools from its origin map when a graceful close begins.
 class RoutingPool extends UndiciPool {
   readonly #pools: Set<UndiciPool>;
 
+  readonly #connecting = new Set<net.Socket>();
+  #destroyReason?: Error;
+
   public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>) {
-    super(origin, options);
+    const factory = options.factory ?? ((url, opts) => new UndiciClient(url, opts));
+    super(origin, {
+      ...options,
+      factory: (url, opts: UndiciPool.Options) => {
+        // The pool builds its connector from the native TLS and address-family options.
+        const connect = typeof opts.connect === "function" ? this.#track(opts.connect) : opts.connect;
+        return factory.call(this, url, { ...opts, connect });
+      },
+    });
     this.#pools = pools;
     pools.add(this);
+  }
+
+  #track(connect: PoolConnector): PoolConnector {
+    const pool = this;
+    return function (this: unknown, options, callback) {
+      let pending: net.Socket | undefined;
+      let completed = false;
+      const result: unknown = connect.call(this, options, function (this: unknown, ...args) {
+        completed = true;
+        if (pending) pool.#connecting.delete(pending);
+        return Reflect.apply(callback, this, args);
+      });
+      if (!completed && result instanceof net.Socket) {
+        pending = result;
+        if (pool.#destroyReason) result.destroy(pool.#destroyReason);
+        else pool.#connecting.add(result);
+      }
+      return result;
+    };
   }
 
   public override close(): Promise<void>;
@@ -511,7 +544,11 @@ class RoutingPool extends UndiciPool {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const done = typeof errorOrCallback === "function" ? errorOrCallback : callback;
     if (done === undefined) return super.destroy(error);
-    return super.destroy(error, this.#releaseAfter(done));
+    if (typeof done !== "function") return super.destroy(error, done);
+    this.#destroyReason ??= error ?? new undiciErrors.ClientDestroyedError();
+    super.destroy(this.#destroyReason, this.#releaseAfter(done));
+    for (const socket of this.#connecting) socket.destroy(this.#destroyReason);
+    this.#connecting.clear();
   }
 
   #releaseAfter(callback: () => void): () => void {

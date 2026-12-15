@@ -2549,6 +2549,46 @@ test("dispatcher destruction preserves the caller's error for active proxy reque
   }
 });
 
+test("dispatcher destruction closes a pending TLS handshake", { timeout: 15000 }, async () => {
+  const server = net.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const routed of [true, false]) {
+      const handle = installGlobalProxy({ mode: "managed", proxyUrl: "http://proxy.test", bypassPolicy: () => true });
+      if (!routed) handle.stop();
+      try {
+        for (const graceful of [false, true]) {
+          const dispatcher = handle.createUndiciDispatcher();
+          let peer: net.Socket | undefined;
+          try {
+            const connected = once(server, "connection", { signal: AbortSignal.timeout(2500) });
+            const request = dispatcher.request({ origin, path: "/", method: "GET" }).catch((error: unknown) => error);
+            [peer] = await connected as [net.Socket];
+            const [hello] = await once(peer, "data", { signal: AbortSignal.timeout(2500) });
+            assert.equal(hello[0], 22);
+            assert.equal(hello[5], 1);
+            const reason = new Error("owner retired during TLS negotiation");
+            const closed = once(peer, "close", { signal: AbortSignal.timeout(2500) });
+            const closing = graceful ? dispatcher.close() : undefined;
+            const destroying = dispatcher.destroy(reason);
+            const [observed] = await Promise.all([request, destroying, closing, closed]);
+            assert.equal(observed, reason);
+          } finally {
+            peer?.destroy();
+            await dispatcher.destroy();
+          }
+        }
+      } finally {
+        handle.stop();
+      }
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test("destroying a direct helper leaves caller-retired pools alone", { timeout: 8000 }, async t => {
   const server = http.createServer((_req, res) => res.end("ok"));
   server.listen(0, "127.0.0.1");
