@@ -1415,6 +1415,69 @@ test("restore the backing value and shadow of an inherited setter after stop or 
   }
 });
 
+test("stop preserves replacement descriptors before and during a shadow read", () => {
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const previous = globalThis.Headers;
+  const parent = Object.getPrototypeOf(globalThis);
+  const replacement = class {};
+  for (const scenario of ["before", "during", "retry"]) {
+    let armed = false;
+    let backed = previous;
+    let failed = false;
+    const temporary = new Error("cleanup getter unavailable");
+    const replaceOnRead = () => {
+      if (armed) Object.defineProperty(globalThis, "Headers", { configurable: true, value: replacement });
+      return backed;
+    };
+    const proto = Object.create(parent, {
+      Headers: {
+        get: () => backed,
+        set(value: typeof Headers) {
+          if (scenario === "retry" && value === previous) {
+            Object.defineProperty(globalThis, "Headers", {
+              configurable: true,
+              get() {
+                if (!failed) { failed = true; throw temporary; }
+                return replaceOnRead();
+              },
+            });
+            return;
+          }
+          backed = value;
+          Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+        },
+      },
+    });
+    try {
+      Object.setPrototypeOf(globalThis, proto);
+      assert(Reflect.deleteProperty(globalThis, "Headers"));
+      const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+      if (scenario === "before") {
+        let external = backed;
+        const get = () => external;
+        const set = (value: typeof Headers) => { external = value; };
+        Object.defineProperty(globalThis, "Headers", { configurable: true, get, set });
+        handle.stop();
+        const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Headers");
+        assert.equal(descriptor?.get, get);
+        assert.equal(descriptor?.set, set);
+        assert.equal(external, previous);
+      } else {
+        if (scenario === "retry") {
+          assert.throws(() => handle.stop(), error =>
+            error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === temporary);
+        }
+        armed = true;
+        handle.stop();
+        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, replacement);
+      }
+    } finally {
+      Object.setPrototypeOf(globalThis, parent);
+      Object.defineProperty(globalThis, "Headers", headers);
+    }
+  }
+});
+
 test("stop restores the value of a permanent writable shadow", () => {
   const fixture = fileURLToPath(new URL("./support/permanent-global.ts", import.meta.url));
   execFileSync(process.execPath, ["--import", "tsx", fixture]);

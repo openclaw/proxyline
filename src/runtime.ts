@@ -1020,6 +1020,12 @@ function inheritedSetter(object: object, key: PropertyKey) {
   return undefined;
 }
 
+function matchesPropertyDescriptor(current: PropertyDescriptor | undefined, expected: PropertyDescriptor): boolean {
+  return current !== undefined && current.configurable === expected.configurable &&
+    current.enumerable === expected.enumerable && current.writable === expected.writable &&
+    current.value === expected.value && current.get === expected.get && current.set === expected.set;
+}
+
 function patchProperty<T extends object, K extends keyof T>(
   runtime: RuntimeInstall, object: T, key: K, installed: T[K],
 ): void {
@@ -1034,42 +1040,48 @@ function patchProperty<T extends object, K extends keyof T>(
   }
 
   const inherited = inheritedSetter(object, key);
-  let addedOwn = false;
+  const own = () => Object.getOwnPropertyDescriptor(object, key);
+  const stillOwn = (expected: PropertyDescriptor) => matchesPropertyDescriptor(own(), expected);
+  let installedShadow: PropertyDescriptor | undefined;
   let restoreShadow: PropertyDescriptor | undefined;
   const clearRestoreShadow = () => {
     if (!restoreShadow) return;
-    const current = Object.getOwnPropertyDescriptor(object, key);
-    if (current?.configurable && current.enumerable === restoreShadow.enumerable &&
-        current.writable === restoreShadow.writable && current.value === restoreShadow.value &&
-        current.get === restoreShadow.get && current.set === restoreShadow.set) {
+    if (stillOwn(restoreShadow)) {
       const value = object[key];
-      if (value === previous || value === installed) delete object[key];
+      if ((value === previous || value === installed) && stillOwn(restoreShadow)) delete object[key];
     }
     restoreShadow = undefined;
   };
   runtime.restore.push(() => {
     clearRestoreShadow();
-    if (addedOwn) {
-      const shadow = Object.getOwnPropertyDescriptor(object, key);
+    if (installedShadow) {
+      const shadow = own();
       if (shadow) {
-        if (object[key] !== installed) return;
+        if (!matchesPropertyDescriptor(shadow, installedShadow)) {
+          // Another owner changed the descriptor. Restore through its writable slot only.
+          if ((shadow.writable || shadow.set) && object[key] === installed && stillOwn(shadow)) object[key] = previous;
+          return;
+        }
+        if (object[key] !== installed || !stillOwn(shadow)) return;
         if (!shadow.configurable) {
           object[key] = previous;
           return;
         }
         delete object[key];
       }
-      addedOwn = false;
+      installedShadow = undefined;
     }
     if (!inherited || Object.hasOwn(object, key)) return;
-    const current = inheritedSetter(object, key);
-    if (current?.target !== inherited.target || current?.get !== inherited.get ||
-        current?.set !== inherited.set || object[key] !== installed) return;
+    const sameSetter = () => {
+      const current = inheritedSetter(object, key);
+      return current?.target === inherited.target && current?.get === inherited.get && current?.set === inherited.set;
+    };
+    if (!sameSetter() || object[key] !== installed || Object.hasOwn(object, key) || !sameSetter()) return;
     try {
       object[key] = previous;
     } finally {
-      // The same setter can recreate a shadow while restoring its backing value.
-      const shadow = Object.getOwnPropertyDescriptor(object, key);
+      // The setter can recreate a shadow and its getter can fail on the first cleanup attempt.
+      const shadow = own();
       if (shadow?.configurable) {
         restoreShadow = shadow;
         clearRestoreShadow();
@@ -1079,8 +1091,7 @@ function patchProperty<T extends object, K extends keyof T>(
   try {
     object[key] = installed;
   } finally {
-    // An inherited setter can accept the write without creating an own property.
-    addedOwn = Object.hasOwn(object, key);
+    installedShadow = own();
   }
 }
 
