@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the caller's destruction error on in-flight requests routed through an Undici proxy.
+
 - Honor Undici header and body timeout defaults on forwarded requests, including per-request overrides.
 
 - Apply configured Undici address family selection and attempt timeouts when connecting to an HTTP or HTTPS proxy.

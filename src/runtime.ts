@@ -483,27 +483,27 @@ const checkProxyServerIdentity: typeof tls.checkServerIdentity = (hostname, cert
 
 // Undici's Agent removes pools from its origin map when a graceful close begins.
 class RoutingPool extends UndiciPool {
-  readonly #draining: Set<UndiciPool>;
+  readonly #pools: Set<UndiciPool>;
 
-  public constructor(origin: string | URL, options: UndiciPool.Options, draining: Set<UndiciPool>) {
+  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>) {
     super(origin, options);
-    this.#draining = draining;
+    this.#pools = pools;
+    pools.add(this);
   }
 
   public override close(): Promise<void>;
   public override close(callback: () => void): void;
   public override close(callback?: () => void): Promise<void> | void {
-    this.#draining.add(this);
     const closing = new Promise<void>((resolve, reject) => {
       super.close((error?: Error | null) => error ? reject(error) : resolve());
-    }).finally(() => this.#draining.delete(this));
+    }).finally(() => this.#pools.delete(this));
     if (callback === undefined) return closing;
     closing.then(callback, callback);
   }
 }
 
 function createProxyClientFactory(
-  draining: Set<UndiciPool>,
+  pools: Set<UndiciPool>,
   defaults?: ProxylineUndiciOptions,
 ): UndiciProxyClientFactory {
   const { headersTimeout, bodyTimeout } = defaults ?? {};
@@ -518,7 +518,7 @@ function createProxyClientFactory(
         ...(bodyTimeout === undefined ? {} : { bodyTimeout }),
         ...clientOptions,
       } as UndiciPool.Options,
-      draining,
+      pools,
     );
   };
 }
@@ -526,7 +526,7 @@ function createProxyClientFactory(
 function createUndiciProxyAgent(
   proxyUrl: string,
   options: UndiciDispatcherOptions,
-  draining: Set<UndiciPool>,
+  pools: Set<UndiciPool>,
 ): UndiciProxyAgent {
   const endpoint = new URL(proxyUrl);
   const token = resolveProxyAuthorization(endpoint);
@@ -545,8 +545,8 @@ function createUndiciProxyAgent(
     uri: proxyUrl,
     ...(token === undefined ? {} : { token }),
     // Application timeouts belong to the request pool. The CONNECT exchange has its own lifetime.
-    clientFactory: createProxyClientFactory(draining),
-    factory: createProxyClientFactory(draining, options.undici),
+    clientFactory: createProxyClientFactory(pools),
+    factory: createProxyClientFactory(pools, options.undici),
     ...(proxyTls !== undefined ? { proxyTls } : {}),
   } as ConstructorParameters<typeof UndiciProxyAgent>[0]);
 }
@@ -591,7 +591,7 @@ class RoutingDispatcher extends Dispatcher {
   public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
   readonly #directDispatcher: UndiciAgent;
   readonly #dispatcherOptions: UndiciDispatcherOptions;
-  readonly #draining = new Set<UndiciPool>();
+  readonly #pools = new Set<UndiciPool>();
   readonly #proxyDispatchers = new Map<string, UndiciProxyAgent>();
   readonly #resolver: ProxyResolver;
   #closedError: Error | undefined;
@@ -604,7 +604,7 @@ class RoutingDispatcher extends Dispatcher {
     this.#dispatcherOptions = dispatcherOptions;
     this.#directDispatcher = new UndiciAgent({
       ...dispatcherOptions.undici,
-      factory: (origin, options) => new RoutingPool(origin, options, this.#draining),
+      factory: (origin, options) => new RoutingPool(origin, options, this.#pools),
     });
   }
 
@@ -658,7 +658,7 @@ class RoutingDispatcher extends Dispatcher {
     if (existing !== undefined) {
       return existing;
     }
-    const dispatcher = createUndiciProxyAgent(proxyUrl, this.#dispatcherOptions, this.#draining);
+    const dispatcher = createUndiciProxyAgent(proxyUrl, this.#dispatcherOptions, this.#pools);
     this.#proxyDispatchers.set(proxyUrl, dispatcher);
     return dispatcher;
   }
@@ -677,10 +677,12 @@ class RoutingDispatcher extends Dispatcher {
     this.#closedError ??= error ?? new undiciErrors.ClientDestroyedError();
     const proxyDispatchers = [...this.#proxyDispatchers.values()];
     await Promise.all([
-      ...Array.from(this.#draining, pool => pool.destroy(error)),
+      // ProxyAgent can replace the error before it reaches its pending or draining pools.
+      ...Array.from(this.#pools, pool => pool.destroy(error)),
       this.#directDispatcher.destroy(error),
       ...proxyDispatchers.map((dispatcher) => dispatcher.destroy(error)),
     ]);
+    this.#pools.clear();
     this.#proxyDispatchers.clear();
   }
 }

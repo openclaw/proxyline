@@ -2509,6 +2509,45 @@ test("managed mode preserves caller-provided HTTPS agent TLS options while forci
   }
 });
 
+test("dispatcher destruction preserves the caller's error for active proxy requests", { timeout: 8000 }, async () => {
+  const peer = http.createServer();
+  const sockets = new Set<net.Socket>();
+  peer.on("connection", socket => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const endpoint = `http://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: endpoint });
+  try {
+    for (const protocol of ["http", "https"]) {
+      for (const graceful of [false, true]) {
+        const dispatcher = handle.createUndiciDispatcher();
+        const reason = new Error("request owner stopped");
+        const options = { origin: `${protocol}://origin.test`, path: "/held", method: "GET" } as const;
+        const received = once(peer, protocol === "http" ? "request" : "connect", { signal: AbortSignal.timeout(3000) });
+        const result = dispatcher.request(options).catch((error: unknown) => error);
+        try {
+          await received;
+          const closing = graceful ? dispatcher.close() : undefined;
+          const destroying = dispatcher.destroy(reason);
+          assert.equal(dispatcher.destroy(new Error("later reason")), destroying);
+          await assert.rejects(dispatcher.request(options), graceful ? { code: "UND_ERR_CLOSED" } : error => error === reason);
+          assert.equal(await result, reason);
+          await Promise.all([closing, destroying]);
+        } finally {
+          await dispatcher.destroy();
+        }
+      }
+    }
+  } finally {
+    handle.stop();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
+  }
+});
+
 test("destroy interrupts proxy children draining during close", { timeout: 5000 }, async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200);
