@@ -494,7 +494,7 @@ const tunnelHandshake = new AsyncLocalStorage<TunnelHandshake>();
 class RoutingPool extends UndiciPool {
   readonly #pools: Set<UndiciPool>;
 
-  readonly #connecting = new Set<Duplex>();
+  readonly #connecting = new Map<Duplex, Dispatcher | undefined>();
   #destroyReason?: Error;
 
   public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>, tunnelOwner?: symbol) {
@@ -503,15 +503,17 @@ class RoutingPool extends UndiciPool {
       ...options,
       factory: (url, opts: UndiciPool.Options) => {
         // The pool builds its connector from the native TLS and address-family options.
-        const connect = typeof opts.connect === "function" ? this.#track(opts.connect, tunnelOwner) : opts.connect;
-        return factory.call(this, url, { ...opts, connect });
+        let client: Dispatcher | undefined;
+        const connect = typeof opts.connect === "function" ? this.#track(opts.connect, tunnelOwner, () => client) : opts.connect;
+        client = factory.call(this, url, { ...opts, connect });
+        return client;
       },
     });
     this.#pools = pools;
     pools.add(this);
   }
 
-  #track(connect: PoolConnector, tunnelOwner: symbol | undefined): PoolConnector {
+  #track(connect: PoolConnector, tunnelOwner: symbol | undefined, client: () => Dispatcher | undefined): PoolConnector {
     const pool = this;
     return function (this: unknown, options, callback) {
       let pending: Duplex | undefined;
@@ -520,7 +522,7 @@ class RoutingPool extends UndiciPool {
         if (completed) return;
         pending = socket;
         if (pool.#destroyReason) socket.destroy(pool.#destroyReason);
-        else pool.#connecting.add(socket);
+        else pool.#connecting.set(socket, client());
       };
       const invoke = () => connect.call(this, options, function (this: unknown, ...args) {
         completed = true;
@@ -555,8 +557,15 @@ class RoutingPool extends UndiciPool {
     this.#destroyReason ??= error ?? new undiciErrors.ClientDestroyedError();
     try {
       super.destroy(this.#destroyReason, this.#releaseAfter(done));
+    } catch (failure) {
+      // A queued handler can interrupt Pool.destroy before it reaches the connecting clients.
+      // Retire those clients before an interrupted socket can trigger a transport retry.
+      for (const client of new Set(this.#connecting.values())) {
+        if (client) void client.destroy(this.#destroyReason).catch(() => {});
+      }
+      throw failure;
     } finally {
-      for (const socket of this.#connecting) socket.destroy(this.#destroyReason);
+      for (const socket of this.#connecting.keys()) socket.destroy(this.#destroyReason);
       this.#connecting.clear();
     }
   }

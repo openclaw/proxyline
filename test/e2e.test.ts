@@ -9,7 +9,7 @@ import { Duplex } from "node:stream";
 import tls from "node:tls";
 import { URL } from "node:url";
 import test from "node:test";
-import { Agent as UndiciAgent, Dispatcher, Pool as UndiciPool, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { Agent as UndiciAgent, Dispatcher, errors as undiciErrors, Pool as UndiciPool, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import WebSocket from "ws";
 import { createWebSocketServer } from "./support/ws-server.js";
 import {
@@ -2650,7 +2650,7 @@ test("dispatcher destruction closes a pending origin TLS handshake after CONNECT
   }
 });
 
-test("a throwing queued signal listener cannot retain a pending TLS socket", { timeout: 12000 }, async () => {
+test("a throwing queued signal listener cannot retain a pending TLS socket", { timeout: 12000 }, async t => {
   const peer = net.createServer();
   peer.listen(0, "127.0.0.1");
   await once(peer, "listening");
@@ -2661,6 +2661,12 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
       if (!routed) handle.stop();
       const dispatcher = handle.createUndiciDispatcher();
       let socket: net.Socket | undefined;
+      let attempts = 0;
+      const connect = tls.connect;
+      const dial = t.mock.method(tls, "connect", (...args: Parameters<typeof connect>) => {
+        if (++attempts > 1) throw new Error("unexpected TLS retry after destruction");
+        return Reflect.apply(connect, tls, args);
+      });
       try {
         const connected = once(peer, "connection", { signal: AbortSignal.timeout(2500) });
         const options = { origin, path: "/", method: "GET" } as const;
@@ -2668,7 +2674,7 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
         [socket] = await connected as [net.Socket];
         const [hello] = await once(socket, "data", { signal: AbortSignal.timeout(2500) });
         assert.equal(hello[5], 1);
-        const reason = new Error("retired during handshake");
+        const reason = new undiciErrors.SocketError("retired during handshake");
         const hookError = new Error("listener cleanup failed");
         const signal = new EventEmitter();
         signal.on("removeListener", event => { if (event === "abort") throw hookError; });
@@ -2679,8 +2685,10 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
           dispatcher.destroy(reason).catch((error: unknown) => error), first, closed,
         ]);
         assert.equal(failure, hookError);
+        assert.equal(attempts, 1);
         assert.equal(requestError, reason);
       } finally {
+        dial.mock.restore();
         socket?.destroy();
         await dispatcher.destroy().catch(() => {});
         handle.stop();
