@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor synchronous cancellation during CONNECT option resolution and socket creation.
+
 - Snapshot Undici protocol and connection options consistently for installation and compatible reuse.
 
 - Read each proxy TLS trust option once when selecting an inline CA or CA file.

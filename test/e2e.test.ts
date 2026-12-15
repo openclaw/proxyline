@@ -3004,6 +3004,37 @@ test("CONNECT helper rejects an already-aborted signal without starting CONNECT"
   });
 });
 
+test("CONNECT cancels setup when a caller option aborts synchronously", async (t) => {
+  const controller = new AbortController();
+  const connect = t.mock.method(net, "connect", () => new net.Socket());
+  let signalReads = 0;
+  await assert.rejects(openProxyConnectTunnel({
+    proxyUrl: "http://proxy.test", targetHost: "origin.test", targetPort: 443,
+    get signal() { signalReads++; return controller.signal; },
+    get timeoutMs() { controller.abort(new Error("cancelled during setup")); return 0; },
+    get proxyTls(): never { throw new Error("unused option"); },
+  }), /cancelled during setup/);
+  assert.equal(connect.mock.callCount(), 0);
+  assert.equal(signalReads, 1);
+});
+
+test("CONNECT releases a socket created while its signal is aborted", async (t) => {
+  const controller = new AbortController();
+  const socket = new net.Socket();
+  t.mock.method(net, "connect", () => {
+    controller.abort(new Error("cancelled during connect"));
+    return socket;
+  });
+  try {
+    await assert.rejects(openProxyConnectTunnel({
+      proxyUrl: "http://proxy.test", targetHost: "origin.test", targetPort: 443,
+      signal: controller.signal,
+    }), /cancelled during connect/);
+    assert.equal(socket.destroyed, true);
+    assert.equal(socket.listenerCount("readable"), 0);
+  } finally { socket.destroy(); }
+});
+
 test("CONNECT helper aborts a stalled handshake and destroys its socket", async () => {
   await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
     const controller = new AbortController();

@@ -91,9 +91,11 @@ function failConnect(proxy: URL, error: unknown): Error {
 export async function openProxyConnectTunnel(
   options: OpenProxyConnectTunnelOptions,
 ): Promise<ProxySocket> {
-  const proxy = options.proxyUrl instanceof URL ? new URL(options.proxyUrl.href) : new URL(options.proxyUrl);
+  const proxyUrl = options.proxyUrl;
+  const proxy = new URL(proxyUrl instanceof URL ? proxyUrl.href : proxyUrl);
   assertSupportedConnectProxyProtocol(proxy);
   const target = formatConnectAuthority(options.targetHost, options.targetPort);
+  const signal = options.signal;
 
   return await new Promise<ProxySocket>((resolve, reject) => {
     let settled = false;
@@ -112,7 +114,7 @@ export async function openProxyConnectTunnel(
       socket?.off("close", onClosed);
       socket?.off("connect", onConnected);
       socket?.off("secureConnect", onConnected);
-      options.signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
     };
 
     const fail = (error: unknown): void => {
@@ -186,22 +188,31 @@ export async function openProxyConnectTunnel(
     };
 
     const onAbort = (): void => {
-      fail(options.signal?.reason ?? new Error("proxy CONNECT aborted"));
+      fail(signal?.reason ?? new Error("proxy CONNECT aborted"));
     };
 
     try {
-      options.signal?.addEventListener("abort", onAbort, { once: true });
-      if (options.signal?.aborted) {
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) {
         onAbort();
         return;
       }
       const connectTimeoutMs = resolveProxyConnectTimeoutMs(options.timeoutMs);
+      if (settled) return;
+      const proxyTls = options.proxyTls;
+      if (settled) return;
+      const proxyConnect = options.proxyConnect;
+      if (settled) return;
       if (connectTimeoutMs !== undefined) {
         timeout = setTimeout(() => {
           fail(new Error(`proxy CONNECT timed out after ${connectTimeoutMs}ms`));
         }, connectTimeoutMs);
       }
-      socket = connectToProxy(proxy, options.proxyTls, options.proxyConnect);
+      socket = connectToProxy(proxy, proxyTls, proxyConnect);
+      if (settled) {
+        socket.destroy();
+        return;
+      }
       socket.once(proxy.protocol === "https:" ? "secureConnect" : "connect", onConnected);
       socket.on("readable", onReadable);
       socket.once("error", onError);
