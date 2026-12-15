@@ -1,3 +1,4 @@
+import { ConnectResponseReader } from "./connect-response.js";
 import net from "node:net";
 import tls from "node:tls";
 import { connectToProxy, type ProxyConnectOptions } from "./proxy-socket.js";
@@ -32,8 +33,6 @@ export function resolveProxyConnectTimeoutMs(timeoutMs: number | undefined): num
   }
   return timeoutMs > 0 ? Math.trunc(timeoutMs) : undefined;
 }
-
-export const MAX_CONNECT_RESPONSE_HEADER_BYTES = 16 * 1024;
 
 export function isSuccessfulConnectStatus(statusLine: string): boolean {
   return /^HTTP\/1\.[01] 2\d\d(?: |$)/.test(statusLine);
@@ -98,7 +97,7 @@ export async function openProxyConnectTunnel(
 
   return await new Promise<ProxySocket>((resolve, reject) => {
     let settled = false;
-    let responseBuffer = Buffer.alloc(0);
+    const response = new ConnectResponseReader();
     let timeout: NodeJS.Timeout | undefined;
     let socket: ProxySocket | undefined;
 
@@ -157,22 +156,15 @@ export async function openProxyConnectTunnel(
       if (chunk === null) {
         return;
       }
-      responseBuffer = Buffer.concat([responseBuffer, chunk]);
-      const headerEnd = responseBuffer.indexOf("\r\n\r\n");
-      if (headerEnd === -1) {
-        if (responseBuffer.length > MAX_CONNECT_RESPONSE_HEADER_BYTES) {
-          fail(new Error(`proxy CONNECT response headers exceeded ${MAX_CONNECT_RESPONSE_HEADER_BYTES} bytes`));
-        }
+      let head;
+      try {
+        head = response.read(chunk);
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-
-      const bodyOffset = headerEnd + 4;
-      if (bodyOffset > MAX_CONNECT_RESPONSE_HEADER_BYTES) {
-        fail(new Error(`proxy CONNECT response headers exceeded ${MAX_CONNECT_RESPONSE_HEADER_BYTES} bytes`));
-        return;
-      }
-      const responseHeader = responseBuffer.subarray(0, bodyOffset).toString("latin1");
-      const statusLine = responseHeader.split("\r\n", 1)[0] ?? "";
+      if (head === undefined) return;
+      const { statusLine, tail: tunneledBytes } = head;
       if (!isSuccessfulConnectStatus(statusLine)) {
         fail(new Error(statusLine || "proxy returned an invalid CONNECT response"));
         return;
@@ -182,8 +174,6 @@ export async function openProxyConnectTunnel(
         fail(new Error("proxy socket missing after CONNECT response"));
         return;
       }
-      const tunneledBytes =
-        responseBuffer.length > bodyOffset ? responseBuffer.subarray(bodyOffset) : undefined;
       succeed(socket, tunneledBytes);
     };
 

@@ -1,3 +1,4 @@
+import { ConnectResponseReader } from "../src/connect-response.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -927,4 +928,17 @@ test("stop preserves a newer HTTP method installed by another owner", () => {
     handle.stop();
     http.request = previous;
   }
+});
+
+test("CONNECT response reader preserves exact header limits and delimiter splits", () => {
+  const head = Buffer.from("HTTP/1.1 200 OK\r\nX: ".padEnd(16_384 - 4, "x") + "\r\n\r\n");
+  const tail = Buffer.from([0, 255, 13, 10]);
+  for (const cut of [0, 1, head.length - 4, head.length - 3, head.length - 2, head.length - 1]) {
+    const reader = new ConnectResponseReader();
+    assert.equal(reader.read(head.subarray(0, cut)), undefined);
+    assert.deepEqual(reader.read(Buffer.concat([head.subarray(cut), tail])), { statusLine: "HTTP/1.1 200 OK", tail });
+  }
+  const reader = new ConnectResponseReader();
+  assert.equal(reader.read(head.subarray(0, -1)), undefined);
+  assert.throws(() => reader.read(Buffer.from("x")), /exceeded/);
 });

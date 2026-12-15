@@ -1,3 +1,4 @@
+import { ConnectResponseReader } from "./connect-response.js";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -10,7 +11,7 @@ import {
   resolveAmbientProxyForUrl,
   type ProxyEnvSnapshot,
 } from "./env.js";
-import { formatConnectAuthority, isSuccessfulConnectStatus, MAX_CONNECT_RESPONSE_HEADER_BYTES, resolveProxyConnectTimeoutMs } from "./connect.js";
+import { formatConnectAuthority, isSuccessfulConnectStatus, resolveProxyConnectTimeoutMs } from "./connect.js";
 import { connectToProxy, type ProxyConnectOptions } from "./proxy-socket.js";
 import { ProxylineError, resolveProxyAuthorization, type ProxylineTlsOptions } from "./shared.js";
 import type { ProxylineSurface, ProxyResolver } from "./types.js";
@@ -638,7 +639,7 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
     this.#pendingConnectSockets.add(proxySocket);
     let pendingTimeout: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
-    let responseBuffer = Buffer.alloc(0);
+    const response = new ConnectResponseReader();
     let originalRequestSetTimeout: RequestSetTimeout | undefined;
     let hookedRequestSetTimeout: RequestSetTimeout | undefined;
     let originalRequestDestroy: RequestDestroy | undefined;
@@ -750,25 +751,19 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
     };
 
     const onData = (chunk: Buffer): void => {
-      responseBuffer = Buffer.concat([responseBuffer, chunk]);
-      const headerEnd = responseBuffer.indexOf("\r\n\r\n");
-      if (headerEnd === -1) {
-        if (responseBuffer.length > MAX_CONNECT_RESPONSE_HEADER_BYTES) {
-          fail(new ProxylineError("CONNECT_FAILED", "proxy CONNECT response headers were too large"));
-        }
+      let head;
+      try {
+        head = response.read(chunk);
+      } catch (error) {
+        fail(new ProxylineError("CONNECT_FAILED", error instanceof Error ? error.message : String(error)));
         return;
       }
-      const bodyOffset = headerEnd + 4;
-      if (bodyOffset > MAX_CONNECT_RESPONSE_HEADER_BYTES) {
-        fail(new ProxylineError("CONNECT_FAILED", "proxy CONNECT response headers were too large"));
-        return;
-      }
-      const statusLine = responseBuffer.subarray(0, bodyOffset).toString("latin1").split("\r\n", 1)[0] ?? "";
+      if (head === undefined) return;
+      const { statusLine, tail: tunneledBytes } = head;
       if (!isSuccessfulConnectStatus(statusLine)) {
         fail(new ProxylineError("CONNECT_FAILED", statusLine || "proxy returned an invalid CONNECT response"));
         return;
       }
-      const tunneledBytes = responseBuffer.subarray(bodyOffset);
       cleanupProxyHandshakeListeners();
       if (tunneledBytes.length > 0) {
         proxySocket.unshift(tunneledBytes);
