@@ -1045,12 +1045,12 @@ function patchProperty<T extends object, K extends keyof T>(
   const restoreForeignOwn = (descriptor: PropertyDescriptor) => {
     if ("value" in descriptor) {
       if (descriptor.writable && descriptor.value === installed) object[key] = previous;
-    } else if (descriptor.set) {
+    } else {
       const value = object[key];
       const after = own();
       if (after && "value" in after) {
         if (after.writable && after.value === installed) object[key] = previous;
-      } else if (value === installed && matchesPropertyDescriptor(after, descriptor)) {
+      } else if (descriptor.set && value === installed && matchesPropertyDescriptor(after, descriptor)) {
         object[key] = previous;
       }
     }
@@ -1061,7 +1061,12 @@ function patchProperty<T extends object, K extends keyof T>(
     if (!restoreShadow) return;
     if (stillOwn(restoreShadow)) {
       const value = object[key];
-      if ((value === previous || value === installed) && stillOwn(restoreShadow)) delete object[key];
+      const after = own();
+      if (matchesPropertyDescriptor(after, restoreShadow)) {
+        if (value === previous || value === installed) delete object[key];
+      } else if (after) {
+        restoreForeignOwn(after);
+      }
     }
     restoreShadow = undefined;
   };
@@ -1089,7 +1094,14 @@ function patchProperty<T extends object, K extends keyof T>(
       const current = inheritedSetter(object, key);
       return current?.target === inherited.target && current?.get === inherited.get && current?.set === inherited.set;
     };
-    if (!sameSetter() || object[key] !== installed || Object.hasOwn(object, key) || !sameSetter()) return;
+    if (!sameSetter()) return;
+    const value = object[key];
+    const materialized = own();
+    if (materialized) {
+      restoreForeignOwn(materialized);
+      return;
+    }
+    if (value !== installed || !sameSetter()) return;
     try {
       object[key] = previous;
     } finally {

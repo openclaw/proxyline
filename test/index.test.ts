@@ -1420,21 +1420,25 @@ test("stop preserves replacement descriptors before and during a shadow read", (
   const previous = globalThis.Headers;
   const parent = Object.getPrototypeOf(globalThis);
   const replacement = class {};
-  for (const scenario of ["before", "forwarding", "during", "lazy", "retry"]) {
+  for (const scenario of ["before", "forwarding", "during", "lazy", "foreign-lazy", "inherited-lazy", "restore-lazy", "retry"]) {
     let armed = false;
     let backed = previous;
     let failed = false;
     const temporary = new Error("cleanup getter unavailable");
     const replaceOnRead = () => {
       if (armed) Object.defineProperty(globalThis, "Headers", {
-        configurable: true, writable: true, value: scenario === "lazy" ? backed : replacement,
+        configurable: true, writable: true, value: scenario.includes("lazy") ? backed : replacement,
       });
       return backed;
     };
     const proto = Object.create(parent, {
       Headers: {
-        get: () => backed,
+        get: () => scenario === "inherited-lazy" && armed ? replaceOnRead() : backed,
         set(value: typeof Headers) {
+          if (scenario === "restore-lazy" && value === previous) {
+            Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+            return;
+          }
           if (scenario === "retry" && value === previous) {
             Object.defineProperty(globalThis, "Headers", {
               configurable: true,
@@ -1446,7 +1450,9 @@ test("stop preserves replacement descriptors before and during a shadow read", (
             return;
           }
           backed = value;
-          if (scenario !== "forwarding") Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+          if (scenario !== "forwarding" && scenario !== "inherited-lazy" && scenario !== "restore-lazy") {
+            Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+          }
         },
       },
     });
@@ -1469,13 +1475,16 @@ test("stop preserves replacement descriptors before and during a shadow read", (
         assert.equal(descriptor?.set, set);
         assert.equal(external, previous);
       } else {
+        if (scenario === "foreign-lazy") {
+          Object.defineProperty(globalThis, "Headers", { configurable: true, get: () => replaceOnRead() });
+        }
         if (scenario === "retry") {
           assert.throws(() => handle.stop(), error =>
             error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === temporary);
         }
         armed = true;
         handle.stop();
-        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, scenario === "lazy" ? previous : replacement);
+        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, scenario.includes("lazy") ? previous : replacement);
       }
     } finally {
       Object.setPrototypeOf(globalThis, parent);
