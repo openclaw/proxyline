@@ -279,6 +279,34 @@ test("retained Node methods check ownership after native header preparation", (t
   }
 });
 
+test("retirement during child selection or forwarding keeps requests out of the native agent", (t) => {
+  const nativeAgent = http.Agent.prototype as http.Agent & { addRequest: () => void };
+  const handoff = t.mock.method(nativeAgent, "addRequest", () => assert.fail("retired child handoff"));
+  for (const stopOnRead of [1, 2]) {
+    let routed = false;
+    let reads = 0;
+    const handle = installProxyline({
+      mode: "managed", proxyUrl: "http://proxy.example",
+      bypassPolicy: () => { routed = true; return false; },
+    });
+    const upgrade = ["fixture"];
+    Object.defineProperty(upgrade, 0, {
+      get() {
+        if (routed && ++reads === stopOnRead) handle.stop();
+        return "fixture";
+      },
+    });
+    try {
+      assert.throws(() => http.request({ hostname: "origin.example", headers: { Upgrade: upgrade } }),
+        { code: "RUNTIME_STOPPED" });
+      assert.equal(reads, stopOnRead);
+      assert.equal(handoff.mock.callCount(), 0);
+    } finally {
+      handle.stop();
+    }
+  }
+});
+
 test("retiring a Node request owner during agent creation releases the new agent", () => {
   const owner = { agents: new Set<http.Agent>(), closed: false };
   const agent = new http.Agent();

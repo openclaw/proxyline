@@ -76,7 +76,7 @@ type NodeProxyAgentOptions = NodeAgentOptions & {
 const INVALID_PROXY_TARGET_HOST_DELIMITER_PATTERN = /[/:?#@\\]/;
 const INVALID_PROXY_TARGET_HOST_CONTROL_PATTERN = /[\u0000-\u0020\u007f]/;
 const nodeAgentDefaultPorts = new WeakMap<object, number>();
-const nodeRequestOwners = new WeakMap<ProxylineNodeProxyAgent, NodeRequestOwner>();
+const nodeRequestOwners = new WeakMap<http.Agent, NodeRequestOwner>();
 
 export const CALLER_AGENT_TLS_OPTION_KEYS = [
   "ca",
@@ -406,6 +406,7 @@ function destinationTlsConnectOptions(
 
 abstract class ProxylineRequestAgent extends http.Agent {
   public addRequest(req: http.ClientRequest, options: NodeAgentRequestOptions): void {
+    assertNodeRequestOwnerActive(nodeRequestOwners.get(this));
     (http.Agent.prototype as unknown as NodeAddRequestAgent).addRequest.call(this, req, options);
   }
 
@@ -977,25 +978,34 @@ export class ProxylineNodeProxyAgent extends http.Agent {
       (req.onSocket as (socket: net.Socket | null) => void)(null);
       return;
     }
-    assertNodeRequestOwnerActive(nodeRequestOwners.get(this));
+    const owner = nodeRequestOwners.get(this);
+    assertNodeRequestOwnerActive(owner);
     const stackProtocol = this.#callStackProtocol();
     const agentOptions =
       stackProtocol === "https" && options.secureEndpoint !== true
         ? { ...options, secureEndpoint: true }
         : options;
+    const agent = this.#selectChild(req, agentOptions, stackProtocol, owner);
+    // Header coercion and route selection can synchronously retire the owner.
+    assertNodeRequestOwnerActive(owner);
+    agent.addRequest(req, agentOptions);
+  }
+
+  #selectChild(
+    req: http.ClientRequest,
+    agentOptions: NodeAgentRequestOptions,
+    stackProtocol: "http" | "https" | undefined,
+    owner: NodeRequestOwner | undefined,
+  ): NodeAddRequestAgent {
     if (typeof agentOptions.socketPath === "string" && agentOptions.socketPath !== "") {
       // Unix domain sockets are local IPC, not network destinations a proxy can reach.
-      (isSecureEndpoint(agentOptions, stackProtocol) ? this.#httpsAgent : this.#httpAgent)
-        .addRequest(req, agentOptions);
-      return;
+      return isSecureEndpoint(agentOptions, stackProtocol) ? this.#httpsAgent : this.#httpAgent;
     }
     const url = requestDestinationUrl(req, agentOptions, stackProtocol);
     const surface = requestSurface(req, agentOptions, stackProtocol);
     const proxy = this.#getProxyForUrl(url, surface, req);
     if (!proxy) {
-      (isSecureEndpoint(agentOptions, stackProtocol) ? this.#httpsAgent : this.#httpAgent)
-        .addRequest(req, agentOptions);
-      return;
+      return isSecureEndpoint(agentOptions, stackProtocol) ? this.#httpsAgent : this.#httpAgent;
     }
     const proxyUrl = new URL(proxy);
     assertSupportedNodeProxyProtocol(proxyUrl);
@@ -1006,13 +1016,20 @@ export class ProxylineNodeProxyAgent extends http.Agent {
       // Each cached child owns a snapshot; later mutation of the caller's
       // options cannot change an already-selected proxy connection policy.
       const proxyConnect = snapshotProxyConnectOptions(proxyUrl, this.#resolveProxyConnectOptions?.(proxyUrl.href));
+      assertNodeRequestOwnerActive(owner);
       agent = tunnel
         ? new ProxylineConnectAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect)
         : new ProxylineHttpForwardAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect);
+      // Agent construction reads options and can synchronously retire this installation.
+      if (owner?.closed) {
+        agent.destroy();
+        throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+      }
+      if (owner !== undefined) nodeRequestOwners.set(agent, owner);
       this.#ownedAgents.add(agent);
       this.#agents.set(key, agent);
     }
-    agent.addRequest(req, agentOptions);
+    return agent;
   }
 
   public override destroy(): void {
