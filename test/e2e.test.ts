@@ -3004,6 +3004,22 @@ test("CONNECT helper rejects an already-aborted signal without starting CONNECT"
   });
 });
 
+test("HTTPS proxy handshakes use the first certificate verification setting", async () => {
+  const lab = await startProxyLab({ secureProxy: true });
+  let reads = 0;
+  try {
+    const target = new URL(lab.targetUrl);
+    await assert.rejects(openProxyConnectTunnel({
+      proxyUrl: lab.proxyUrl,
+      targetHost: target.hostname,
+      targetPort: Number(target.port),
+      proxyConnect: { get rejectUnauthorized() { return ++reads === 1; } },
+    }).then(socket => socket.destroy()), /certificate|self.signed/i);
+    assert.equal(reads, 1);
+    assert.equal(lab.events.some(event => event.type === "connect"), false);
+  } finally { await lab.close(); }
+});
+
 test("CONNECT cancels setup when a caller option aborts synchronously", async (t) => {
   const controller = new AbortController();
   const connect = t.mock.method(net, "connect", () => new net.Socket());

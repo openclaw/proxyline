@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read proxy TLS connection controls once so certificate verification uses the selected value throughout the handshake.
+
 - Honor synchronous cancellation during CONNECT option resolution and socket creation.
 
 - Snapshot Undici protocol and connection options consistently for installation and compatible reuse.

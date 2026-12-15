@@ -17,27 +17,27 @@ export function connectToProxy(
   const host = proxy.hostname.replace(/^\[|\]$/g, "");
   // Copy only supported controls. The selected URL owns host/port, and proxy
   // handshakes require HTTP/1.1 even if a JavaScript caller supplies extra keys.
+  const lookup = controls.lookup;
   const address = {
     host,
     port: proxy.port ? Number(proxy.port) : proxy.protocol === "https:" ? 443 : 80,
-    ...(controls.lookup !== undefined ? { lookup: controls.lookup } : {}),
+    ...(lookup !== undefined ? { lookup } : {}),
   };
   if (proxy.protocol === "https:") {
     const ca = controls.ca ?? resolveProxyTlsCa(proxyTls);
     const servername = controls.servername ?? (net.isIP(host) === 0 ? host : undefined);
+    const { cert, key, passphrase, rejectUnauthorized } = controls;
     return tls.connect({
       ...address,
       ALPNProtocols: ["http/1.1"],
       ...(ca !== undefined ? { ca } : {}),
-      ...(controls.cert !== undefined ? { cert: controls.cert } : {}),
-      ...(controls.key !== undefined ? { key: controls.key } : {}),
-      ...(controls.passphrase !== undefined ? { passphrase: controls.passphrase } : {}),
+      ...(cert !== undefined ? { cert } : {}),
+      ...(key !== undefined ? { key } : {}),
+      ...(passphrase !== undefined ? { passphrase } : {}),
       ...(servername !== undefined ? { servername } : {}),
       // An absent option preserves Node's verification default; explicit
       // undefined would overwrite that default before TLS normalizes it.
-      ...(controls.rejectUnauthorized !== undefined
-        ? { rejectUnauthorized: controls.rejectUnauthorized }
-        : {}),
+      ...(rejectUnauthorized !== undefined ? { rejectUnauthorized } : {}),
     });
   }
   return net.connect(address);
