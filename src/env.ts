@@ -190,6 +190,11 @@ function resolveAmbientProxyEnvValue(
   return normalizeAmbientProxyUrl(readProxyEnvValue(env, key));
 }
 
+export function configuredProxyForProtocol(env: ProxyEnvSnapshot, protocol: string): string | undefined {
+  const key = proxyEnvKeyForProtocol(protocol);
+  return key === undefined ? undefined : resolveAmbientProxyEnvValue(env, key) ?? resolveAmbientProxyEnvValue(env, "all_proxy");
+}
+
 export function resolveAmbientProxyForUrl(
   url: string | URL,
   env: ProxyEnvSnapshot,
@@ -207,14 +212,7 @@ export function resolveAmbientProxyForUrl(
   if (matchesNoProxy(parsedUrl, env)) {
     return undefined;
   }
-  const protocolProxyKey = proxyEnvKeyForProtocol(protocol);
-  if (protocolProxyKey === undefined) {
-    return undefined;
-  }
-  return (
-    resolveAmbientProxyEnvValue(env, protocolProxyKey) ??
-    resolveAmbientProxyEnvValue(env, "all_proxy")
-  );
+  return configuredProxyForProtocol(env, protocol);
 }
 
 export function createAmbientProxyResolver(env: ProxyEnvSnapshot): ProxyResolver {

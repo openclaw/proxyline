@@ -29,7 +29,7 @@ Opens a one-shot HTTP CONNECT tunnel through a proxy. See [Surfaces — HTTP CON
 
 ### `hasAmbientNodeProxyConfigured(options?): boolean`
 
-Returns `true` when the ambient proxy environment would proxy a probe URL for the requested protocol. Defaults to `protocol: "https"`.
+Returns `true` when a proxy endpoint applies to the requested protocol and `NO_PROXY` has no all-host wildcard. Host-specific exemptions are evaluated for each actual request. Defaults to `protocol: "https"`.
 
 ```ts
 hasAmbientNodeProxyConfigured({ protocol: "https" });

@@ -4,7 +4,9 @@ import net from "node:net";
 import tls from "node:tls";
 import { domainToASCII } from "node:url";
 import {
+  configuredProxyForProtocol,
   readProxyEnv,
+  readProxyEnvValue,
   resolveAmbientProxyForUrl,
   type ProxyEnvSnapshot,
 } from "./env.js";
@@ -1050,16 +1052,13 @@ export type AmbientNodeProxyAgentOptions = {
   resolveProxyConnectOptions?: ResolveProxyConnectOptions;
 };
 
-function ambientProbeUrl(protocol: "http" | "https"): string {
-  return `${protocol}://proxyline.invalid/`;
-}
-
 export function hasAmbientNodeProxyConfigured(
   options: AmbientNodeProxyAgentOptions = {},
 ): boolean {
   const env = options.env ?? readProxyEnv();
   const protocol = options.protocol ?? "https";
-  return resolveAmbientProxyForUrl(ambientProbeUrl(protocol), env) !== undefined;
+  const exemptions = readProxyEnvValue(env, "no_proxy")?.split(/[,\s]+/);
+  return !exemptions?.includes("*") && configuredProxyForProtocol(env, protocol + ":") !== undefined;
 }
 
 export function createAmbientNodeProxyAgent(
@@ -1067,7 +1066,7 @@ export function createAmbientNodeProxyAgent(
 ): ProxylineNodeProxyAgent | undefined {
   const env = options.env ?? readProxyEnv();
   const protocol = options.protocol ?? "https";
-  if (resolveAmbientProxyForUrl(ambientProbeUrl(protocol), env) === undefined) {
+  if (!hasAmbientNodeProxyConfigured({ env, protocol })) {
     return undefined;
   }
   return new ProxylineNodeProxyAgent({

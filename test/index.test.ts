@@ -670,14 +670,22 @@ test("ambient Node proxy configured helper honors protocol and no-proxy", () => 
   const hasHttps = withProxyEnv({ HTTP_PROXY: "http://proxy.example:8080" }, () =>
     hasAmbientNodeProxyConfigured({ protocol: "https" }),
   );
-  const bypassed = withProxyEnv(
-    { HTTPS_PROXY: "http://proxy.example:8080", NO_PROXY: "proxyline.invalid" },
-    () => hasAmbientNodeProxyConfigured({ protocol: "https" }),
-  );
+  for (const exemption of ["proxyline.invalid", ".invalid", "proxyline.invalid:443"]) {
+    withProxyEnv({ HTTPS_PROXY: "http://proxy.example:8080", NO_PROXY: exemption }, () => {
+      assert.equal(hasAmbientNodeProxyConfigured({ protocol: "https" }), true);
+      const agent = createAmbientNodeProxyAgent({ protocol: "https" });
+      assert.ok(agent);
+      try {
+        assert.equal(agent.getProxyForUrl("https://proxyline.invalid"), "");
+        assert.equal(agent.getProxyForUrl("https://other.test"), "http://proxy.example:8080/");
+      } finally {
+        agent.destroy();
+      }
+    });
+  }
 
   assert.equal(hasHttp, true);
   assert.equal(hasHttps, false);
-  assert.equal(bypassed, false);
 });
 
 test("ambient Node proxy configured helper honors wildcard no-proxy", () => {
