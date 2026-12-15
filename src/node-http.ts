@@ -906,6 +906,7 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
 export class ProxylineNodeProxyAgent extends http.Agent {
   public readonly options: NodeAgentOptions;
   readonly #agents = new Map<string, NodeAddRequestAgent>();
+  readonly #ownedAgents = new Set<NodeAddRequestAgent>();
   readonly #defaultProtocol: "http" | "https";
   readonly #getProxyForUrl: (
     url: string,
@@ -997,19 +998,20 @@ export class ProxylineNodeProxyAgent extends http.Agent {
       // Each cached child owns a snapshot; later mutation of the caller's
       // options cannot change an already-selected proxy connection policy.
       const proxyConnect = snapshotProxyConnectOptions(proxyUrl, this.#resolveProxyConnectOptions?.(proxyUrl.href));
-      const newAgent = tunnel
+      agent = tunnel
         ? new ProxylineConnectAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect)
         : new ProxylineHttpForwardAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect);
-      agent = newAgent;
+      this.#ownedAgents.add(agent);
       this.#agents.set(key, agent);
     }
     agent.addRequest(req, agentOptions);
   }
 
   public override destroy(): void {
-    for (const agent of this.#agents.values()) {
+    for (const agent of this.#ownedAgents) {
       agent.destroy();
     }
+    this.#ownedAgents.clear();
     this.#agents.clear();
     this.#httpAgent.destroy();
     this.#httpsAgent.destroy();

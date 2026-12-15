@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Close all Node proxy child agents on destroy when resolving connection options starts another request on the same route.
+
 - Reject compatible reuse throughout global restoration, including synchronous calls from host setters.
 
 - Reject malformed proxy credentials before opening a CONNECT connection so a proxy connection error cannot mask the configuration error.

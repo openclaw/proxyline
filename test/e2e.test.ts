@@ -17,6 +17,7 @@ import {
   installGlobalProxy,
   openProxyConnectTunnel,
   ProxylineError,
+  ProxylineNodeProxyAgent,
 } from "../src/index.js";
 import { createNodeProxyAgent } from "../src/node-http.js";
 import type { ProxyResolver } from "../src/types.js";
@@ -1913,6 +1914,53 @@ test("ambient mode routes global fetch through the same env proxy", async () => 
   } finally {
     proxy.stop();
     await lab.close();
+  }
+});
+
+test("destroy closes every child created by a reentrant proxy-options resolver", async () => {
+  const paths: string[] = [];
+  const peer = http.createServer((req) => {
+    paths.push(new URL(req.url!).pathname);
+    if (paths.length === 3) peer.emit("all-routed");
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const proxy = `http://proxy.test:${(peer.address() as AddressInfo).port}`;
+  const lookups: number[] = [];
+  const requests: http.ClientRequest[] = [];
+  let resolutions = 0;
+  let agent: ProxylineNodeProxyAgent;
+  const submit = (path: string) => {
+    const req = http.get(`http://origin.example/${path}`, { agent });
+    req.on("error", () => {});
+    requests.push(req);
+  };
+  agent = new ProxylineNodeProxyAgent({
+    getProxyForUrl: () => proxy,
+    resolveProxyConnectOptions() {
+      const generation = ++resolutions;
+      if (generation === 1) submit("nested");
+      return {
+        lookup(hostname, options, callback) {
+          lookups.push(generation);
+          pinnedProxyLookup("proxy.test")(hostname, options, callback);
+        },
+      };
+    },
+  });
+  try {
+    submit("outer");
+    submit("cached");
+    await once(peer, "all-routed", { signal: AbortSignal.timeout(5000) });
+    assert.deepEqual(paths.sort(), ["/cached", "/nested", "/outer"]);
+    assert.deepEqual(lookups.sort(), [1, 1, 2]);
+    agent.destroy();
+    assert.deepEqual(requests.map(req => req.socket?.destroyed), [true, true, true]);
+  } finally {
+    for (const req of requests) req.destroy();
+    agent.destroy();
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
   }
 });
 
