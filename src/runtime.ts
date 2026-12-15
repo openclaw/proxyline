@@ -204,61 +204,29 @@ async function createProxylineRequestFromRequestLike(
   return requestUnknown;
 }
 
-function requestInitOverridesBody(init: Parameters<typeof globalThis.fetch>[1]): boolean {
-  if (typeof init !== "object" || init === null) {
-    return false;
-  }
-  return "body" in init;
-}
-
-async function normalizeFetchInput(
-  input: Parameters<typeof globalThis.fetch>[0],
-  init: Parameters<typeof globalThis.fetch>[1],
-  options: { preserveDispatcher: boolean },
-): Promise<Parameters<typeof globalThis.fetch>[0]> {
-  if ((input instanceof proxylineRequest && options.preserveDispatcher) || !isFetchRequestLike(input)) {
-    return input;
-  }
-  return await createProxylineRequestFromRequestLike(input, {
-    includeBody: !requestInitOverridesBody(init),
-    preserveDispatcher: options.preserveDispatcher,
-  });
-}
-
-function withManagedFetchDispatcher(
-  init: Parameters<typeof globalThis.fetch>[1],
-  dispatcher: Dispatcher,
-): Parameters<typeof globalThis.fetch>[1] {
-  if (
-    init !== undefined &&
-    init !== null &&
-    typeof init !== "object" &&
-    typeof init !== "function"
-  ) {
-    throw new TypeError(
-      `Request constructor: Expected ${String(init)} to be one of: Null, Undefined, Object.`,
-    );
-  }
-  const sanitized = init === undefined || init === null ? {} : Object.create(init);
-  Reflect.defineProperty(sanitized, "dispatcher", {
-    configurable: true,
-    enumerable: true,
-    value: dispatcher,
-    writable: true,
-  });
-  return sanitized;
-}
-
 const proxylineFetch: typeof globalThis.fetch = async (input, init) => {
-  const managedDispatcher = activeRuntime?.mode === "managed"
-    ? activeRuntime.installedDispatcher
-    : undefined;
-  const normalizedInput = await normalizeFetchInput(input, init, {
-    preserveDispatcher: managedDispatcher === undefined,
-  });
-  const normalizedInit = managedDispatcher === undefined
-    ? init
-    : withManagedFetchDispatcher(init, managedDispatcher);
+  const dispatcher = activeRuntime?.mode === "managed" ? activeRuntime.installedDispatcher : undefined;
+  if (init != null && typeof init !== "object" && typeof init !== "function") {
+    throw new TypeError(`Request constructor: Expected ${String(init)} to be one of: Null, Undefined, Object.`);
+  }
+  const convert = (dispatcher !== undefined || !(input instanceof proxylineRequest)) && isFetchRequestLike(input);
+  // Web IDL reads body once. Both null and undefined inherit the input Request's body.
+  const body = convert ? init?.body : undefined;
+  const normalizedInput = convert
+    ? await createProxylineRequestFromRequestLike(input, {
+        includeBody: body == null,
+        preserveDispatcher: dispatcher === undefined,
+      })
+    : input;
+  const normalizedInit = dispatcher !== undefined || (convert && init != null)
+    ? new Proxy({}, {
+        get(_target, key) {
+          if (key === "dispatcher" && dispatcher !== undefined) return dispatcher;
+          if (key === "body" && convert) return body;
+          return init == null ? undefined : Reflect.get(init, key);
+        },
+      })
+    : init;
   const response: unknown = await Reflect.apply(
     undiciFetch,
     undefined,

@@ -268,6 +268,25 @@ test("package entrypoint lets fetch init body replace a consumed preinstall Requ
   }
 });
 
+test("nullish fetch init bodies inherit a preinstall POST body", async () => {
+  const lab = await startProxyLab();
+  const RequestBeforeInstall = globalThis.Request;
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  try {
+    for (const body of [null, undefined, "replacement"]) {
+      const request = new RequestBeforeInstall(lab.targetUrl + "/echo", { method: "POST", body: "original" });
+      let reads = 0;
+      const init = Object.create({ get body() { reads++; return body; } });
+      const response = await globalThis.fetch(request, init);
+      assert.equal(await response.text(), body ?? "original");
+      assert.equal(reads, 1);
+    }
+  } finally {
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("package entrypoint streams preinstall Request bodies without buffering first", async () => {
   const lab = await startProxyLab();
   const encoder = new TextEncoder();

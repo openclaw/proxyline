@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the original POST body when fetch receives a Request and a null or undefined body override.
+
 - Preserve caller HTTPS agent certificate checks, server names, and Node’s agent-over-request TLS option precedence.
 
 - Reject malformed success status codes in both CONNECT handshake paths.
