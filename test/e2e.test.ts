@@ -2674,6 +2674,45 @@ test("managed mode routes undici fetch through the lab proxy", async () => {
   }
 });
 
+test("managed fetch keeps buffered Request bodies replayable across redirects", async () => {
+  const hops: [string, string | undefined, Buffer][] = [];
+  const peer = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const path = new URL(req.url!, "http://target.test").pathname;
+    hops.push([path, req.method, Buffer.concat(chunks)]);
+    if (path === "/end") res.end("done");
+    else res.writeHead(Number(path.slice(1)), { location: "/end" }).end();
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const proxy = installGlobalProxy({ mode: "managed", proxyUrl: `http://127.0.0.1:${(peer.address() as AddressInfo).port}` });
+  const payload = Uint8Array.of(0, 128, 255);
+  try {
+    for (const status of [303, 307, 308]) {
+      const start = "/" + status;
+      const request = new globalThis.Request("http://target.test" + start, { method: "POST", body: payload });
+      const response = await globalThis.fetch(request);
+      assert.equal(await response.text(), "done");
+      assert.deepEqual(hops.splice(0), [
+        [start, "POST", Buffer.from(payload)],
+        ["/end", status === 303 ? "GET" : "POST", status === 303 ? Buffer.alloc(0) : Buffer.from(payload)],
+      ]);
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(payload); controller.close(); },
+    });
+    const init: RequestInit = { method: "POST", body: stream, duplex: "half" };
+    const oneShot = new globalThis.Request("http://target.test/307", init);
+    await assert.rejects(globalThis.fetch(oneShot), TypeError);
+    assert.deepEqual(hops, [["/307", "POST", Buffer.from(payload)]]);
+  } finally {
+    proxy.stop();
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
+  }
+});
+
 test("managed global fetch keeps proxy routing after global dispatcher replacement", async () => {
   const lab = await startProxyLab();
   const originalDispatcher = getGlobalDispatcher();

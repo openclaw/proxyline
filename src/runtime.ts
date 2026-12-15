@@ -211,7 +211,8 @@ const proxylineFetch: typeof globalThis.fetch = async (input, init) => {
   if (init != null && typeof init !== "object" && typeof init !== "function") {
     throw new TypeError(`Request constructor: Expected ${String(init)} to be one of: Null, Undefined, Object.`);
   }
-  const convert = (dispatcher !== undefined || !(input instanceof proxylineRequest)) && isFetchRequestLike(input);
+  // Same-peer Requests keep their original body source for redirects. The init selects the dispatcher.
+  const convert = !(input instanceof proxylineRequest) && isFetchRequestLike(input);
   // Web IDL reads body once. Both null and undefined inherit the input Request's body.
   const body = convert ? init?.body : undefined;
   const normalizedInput = convert

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve buffered Request bodies across redirects when using managed Fetch.
+
 - Release tracked Undici pools when callers destroy them directly, and preserve native shutdown completion values.
 
 - Allow a direct Undici helper to abort a held request when destruction escalates a graceful close.
