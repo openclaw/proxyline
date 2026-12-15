@@ -3,6 +3,7 @@ import https from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { X509Certificate } from "node:crypto";
 import net from "node:net";
+import { stringify as stringifyQuery } from "node:querystring";
 import tls from "node:tls";
 // The explicit peer entry avoids Bun's builtin while remaining statically bundleable.
 import {
@@ -531,14 +532,21 @@ function createUndiciProxyAgent(
 function normalizeUndiciDispatchOptions(
   options: Dispatcher.DispatchOptions,
 ): Dispatcher.DispatchOptions {
-  if (options.origin === undefined || !/^https?:\/\//i.test(options.path)) {
-    return options;
+  let path = options.path;
+  if (options.origin !== undefined && /^https?:\/\//i.test(path)) {
+    const absolute = new URL(path);
+    path = absolute.pathname + absolute.search;
   }
-  const pathUrl = new URL(options.path);
-  return {
-    ...options,
-    path: `${pathUrl.pathname}${pathUrl.search}`,
-  };
+  const { query } = options;
+  if (query == null) return path === options.path ? options : { ...options, path };
+  if (path.includes("?") || path.includes("#")) {
+    throw new Error('Query params cannot be passed when url already contains "?" or "#".');
+  }
+  // Serialize once so policy and transport see the same data, including repeated keys.
+  const serialized = stringifyQuery(query);
+  const result = { ...options, path: serialized ? path + "?" + serialized : path };
+  delete result.query;
+  return result;
 }
 
 function reportClosedDispatchError(

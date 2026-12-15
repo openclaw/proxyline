@@ -2428,6 +2428,30 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
   }
 });
 
+test("low-level Undici bypass decisions include the transmitted query", async () => {
+  const lab = await startProxyLab();
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const dispatcher = handle.createUndiciDispatcher();
+  const base = lab.targetUrl + "/allowed";
+  try {
+    for (const allowed of [base, base + "?key=a&key=b"]) {
+      const release = handle.registerBypass({ url: allowed, surface: "undici" });
+      lab.events.length = 0;
+      try {
+        const res = await dispatcher.request({ method: "GET", origin: lab.targetUrl, path: "/allowed", query: { key: ["a", "b"] } });
+        await res.body.text();
+        assert.equal(lab.events.some(event => event.type === "request"), allowed === base);
+      } finally {
+        release();
+      }
+    }
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("a canonical bypass cannot authorize a different raw request target", async () => {
   const lab = await startProxyLab();
   const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });

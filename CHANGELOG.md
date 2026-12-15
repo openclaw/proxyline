@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include low-level Undici query options in routing and bypass decisions.
+
 - Allow stop to retry a temporarily locked global before a later install takes ownership.
 
 - Keep noncanonical raw request targets on the managed proxy when their normalized spelling matches a bypass.
