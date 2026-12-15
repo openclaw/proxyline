@@ -17,7 +17,7 @@ import {
   type ProxylineEvent,
 } from "../src/index.js";
 import { ConnectResponseReader } from "../src/connect-response.js";
-import { formatConnectAuthority } from "../src/connect.js";
+import { formatConnectAuthority, isSuccessfulConnectStatus } from "../src/connect.js";
 import { decodeProxyUserinfoComponent } from "../src/shared.js";
 import { bindNodeHttpMethod, CALLER_AGENT_TLS_OPTION_KEYS } from "../src/node-http.js";
 
@@ -919,6 +919,45 @@ test("CONNECT response reader preserves exact header limits and delimiter splits
   const reader = new ConnectResponseReader();
   assert.equal(reader.read(head.subarray(0, -1)), undefined);
   assert.throws(() => reader.read(Buffer.from("x")), /exceeded/);
+});
+
+test("CONNECT framing preserves tunnel bytes for every pair of chunk boundaries", () => {
+  const statusLine = "HTTP/1.1 204 Connected";
+  const head = Buffer.from(statusLine + "\r\nX-Proxy: value\r\n\r\n");
+  const payload = Buffer.from([0, 255, 13, 10, 13, 10, 1]);
+  const wire = Buffer.concat([head, payload]);
+  for (let first = 0; first <= wire.length; first++) {
+    for (let second = first; second <= wire.length; second++) {
+      const reader = new ConnectResponseReader();
+      const tunnel: Buffer[] = [];
+      let established = false;
+      for (const chunk of [wire.subarray(0, first), wire.subarray(first, second), wire.subarray(second)]) {
+        if (established) {
+          tunnel.push(chunk);
+        } else {
+          const result = reader.read(chunk);
+          if (result === undefined) continue;
+          assert.equal(result.statusLine, statusLine);
+          established = true;
+          tunnel.push(result.tail);
+        }
+      }
+      assert.equal(established, true);
+      assert.deepEqual(Buffer.concat(tunnel), payload);
+    }
+  }
+});
+
+test("CONNECT accepts complete HTTP/1.x success codes", () => {
+  for (const version of ["HTTP/1.0", "HTTP/1.1", "HTTP/2.0"]) {
+    for (let code = 100; code < 1000; code++) {
+      const status = version + " " + code;
+      const success = version !== "HTTP/2.0" && code >= 200 && code < 300;
+      assert.equal(isSuccessfulConnectStatus(status), success);
+      assert.equal(isSuccessfulConnectStatus(status + " Connected"), success);
+      assert.equal(isSuccessfulConnectStatus(status + "0"), false);
+    }
+  }
 });
 
 test("unreadable replacement callbacks preserve the existing installation", () => {
