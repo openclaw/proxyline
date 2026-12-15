@@ -1355,17 +1355,29 @@ test("restore the backing value and shadow of an inherited setter after stop or 
   const previous = globalThis.Headers;
   const originalPrototype = Object.getPrototypeOf(globalThis);
   const failure = new Error("setter failed after assignment");
-  for (const fail of [false, true]) {
+  for (const scenario of ["stop", "rollback", "deleted", "retry", "replaced"]) {
     let backing = previous;
+    const readError = new Error("temporary restore getter failure");
     const writes: typeof Headers[] = [];
     const inherited = Object.create(originalPrototype, {
       Headers: {
         get: () => backing,
         set(value: typeof Headers) {
-          backing = value;
           writes.push(value);
+          if ((scenario === "retry" || scenario === "replaced") && writes.length === 2) {
+            let firstRead = true;
+            Object.defineProperty(globalThis, "Headers", {
+              configurable: true,
+              get() {
+                if (firstRead) { firstRead = false; throw readError; }
+                return backing;
+              },
+            });
+            throw failure;
+          }
+          backing = value;
           Object.defineProperty(globalThis, "Headers", { configurable: true, writable: true, value });
-          if (fail && value !== previous) throw failure;
+          if (scenario === "rollback" && value !== previous) throw failure;
         },
       },
     });
@@ -1373,12 +1385,27 @@ test("restore the backing value and shadow of an inherited setter after stop or 
       Object.setPrototypeOf(globalThis, inherited);
       assert(Reflect.deleteProperty(globalThis, "Headers"));
       const install = () => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
-      if (fail) assert.throws(install, error => error === failure);
-      else install().stop();
+      if (scenario === "rollback") assert.throws(install, error => error === failure);
+      else {
+        const handle = install();
+        if (scenario === "deleted") assert(Reflect.deleteProperty(globalThis, "Headers"));
+        if (scenario === "retry" || scenario === "replaced") {
+          assert.throws(() => handle.stop(), error =>
+            error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === readError);
+        }
+        if (scenario === "replaced") {
+          const get = () => backing;
+          Object.defineProperty(globalThis, "Headers", { configurable: true, get });
+          handle.stop();
+          assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.get, get);
+          continue;
+        }
+        handle.stop();
+      }
       assert.equal(Object.hasOwn(globalThis, "Headers"), false);
       assert.equal(globalThis.Headers, previous);
       assert.equal(backing, previous);
-      assert.equal(writes.length, 2);
+      assert.equal(writes.length, scenario === "retry" ? 3 : 2);
       assert.notEqual(writes[0], previous);
       assert.equal(writes[1], previous);
     } finally {
