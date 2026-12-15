@@ -127,6 +127,8 @@ test("docs permalinks cannot escape or alias another output", (t) => {
   fs.writeFileSync(page, "---\npermalink: /guide/./api/\n---\n# Home\n");
   fs.writeFileSync(path.join(fixture, "docs", "other.md"), "---\npermalink: /guide//api\n---\n# Other\n");
   assert.match(runDocsBuild(fixture).stderr, /Duplicate docs output path/);
+  fs.writeFileSync(page, "---\npermalink: /GUIDE/api\n---\n# Home\n");
+  assert.match(runDocsBuild(fixture).stderr, /Duplicate docs output path/);
 });
 
 test("docs builder validates same-page fragment links", (t) => {

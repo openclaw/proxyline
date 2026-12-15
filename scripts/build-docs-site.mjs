@@ -78,7 +78,7 @@ for (const page of pages) {
   const sectionName = sectionByRel.get(page.rel) || "Reference";
   const pageOut = path.join(outDir, page.outRel);
   fs.mkdirSync(path.dirname(pageOut), { recursive: true });
-  fs.writeFileSync(pageOut, layout({ page, html, toc, prev, next, sectionName }), "utf8");
+  fs.writeFileSync(pageOut, layout({ page, html, toc, prev, next, sectionName }), { encoding: "utf8", flag: "wx" });
 }
 
 fs.writeFileSync(path.join(outDir, "favicon.svg"), faviconSvg(), "utf8");
@@ -199,11 +199,12 @@ function allMarkdown(dir) {
 function assertUniqueOutputPaths(sitePages) {
   const byOutRel = new Map();
   for (const page of sitePages) {
-    const existing = byOutRel.get(page.outRel);
+    const key = page.outRel.normalize("NFC").toLowerCase();
+    const existing = byOutRel.get(key);
     if (existing !== undefined) {
       throw new Error(`Duplicate docs output path "${page.outRel}" from ${existing.rel} and ${page.rel}`);
     }
-    byOutRel.set(page.outRel, page);
+    byOutRel.set(key, page);
   }
 }
 
