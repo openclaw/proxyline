@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { withProxyEnv } from "./support/proxy-env.js";
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 import http from "node:http";
 import http2 from "node:http2";
 import https from "node:https";
@@ -2739,6 +2739,50 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
     setGlobalDispatcher(originalDispatcher);
     await directDispatcher.close();
     await lab.close();
+  }
+});
+
+test("routed requests preserve native signal getter failures before peer contact", async () => {
+  let requests = 0;
+  const server = http.createServer((_req, res) => { requests++; res.end("ok"); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: "http://proxy.test", bypassPolicy: () => true });
+  const routed = handle.createUndiciDispatcher();
+  const native = new UndiciAgent();
+  async function observe(dispatcher: Dispatcher, failAt: number) {
+    const before = requests;
+    const signal = new AbortController().signal;
+    const failure = new Error("signal getter fixture");
+    let reads = 0;
+    const options = { origin, method: "GET", path: "/", get signal() {
+      assert.equal(this, options);
+      if (++reads === failAt) throw failure;
+      return signal;
+    } } as const;
+    try {
+      const response = await dispatcher.request(options);
+      assert.equal(await response.body.text(), "ok");
+      return { reads, requests: requests-before, rejected: false };
+    } catch (error) {
+      assert.equal(error, failure);
+      if (dispatcher === routed) assert.equal(getEventListeners(signal, "abort").length, 0);
+      assert.equal(requests, before);
+      return { reads, requests: 0, rejected: true };
+    }
+  }
+  try {
+    for (const failAt of [2, 3, Infinity]) {
+      const expected = await observe(native, failAt);
+      assert.deepEqual(await observe(routed, failAt), expected);
+    }
+  } finally {
+    await native.destroy();
+    await routed.destroy();
+    handle.stop();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 

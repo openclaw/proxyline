@@ -748,18 +748,24 @@ class RoutingDispatcher extends Dispatcher {
     // Some Undici versions spread the options after subscribing the request handler to its signal.
     // Defer that copy until dispatch has the handler and can release its signal and upload on error.
     let signalRead = false;
-    let signal: Dispatcher.RequestOptions<T>["signal"];
+    let signalFailure: { error: unknown } | undefined;
     const fields = new Proxy<Dispatcher.RequestOptions<T>>(Object.create(options), {
       get(_target, key) {
         if (key !== "signal") return Reflect.get(options, key);
-        if (!signalRead) {
-          signal = options.signal;
+        try {
+          const signal = options.signal;
           signalRead = true;
+          return signal;
+        } catch (error) {
+          if (!signalRead) throw error;
+          // A second read happens after admission on versions with queued cancellation.
+          signalFailure = { error };
+          return undefined;
         }
-        return signal;
       },
     });
     const submit = (outgoing: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) => {
+      if (signalFailure !== undefined) return reportDispatchError(handler, signalFailure.error);
       if (outgoing === fields) return this.dispatch(options, handler);
       let copied: Dispatcher.DispatchOptions;
       try {
