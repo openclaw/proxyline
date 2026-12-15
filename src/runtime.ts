@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { X509Certificate } from "node:crypto";
 import net from "node:net";
 import { stringify as stringifyQuery } from "node:querystring";
+import type { Duplex } from "node:stream";
 import tls from "node:tls";
 // The explicit peer entry avoids Bun's builtin while remaining statically bundleable.
 import {
@@ -486,20 +487,23 @@ const checkProxyServerIdentity: typeof tls.checkServerIdentity = (hostname, cert
 
 type PoolConnector = Extract<UndiciPool.Options["connect"], (...args: never[]) => unknown>;
 
+type TunnelHandshake = { owner: symbol; retain: (socket: Duplex) => void };
+const tunnelHandshake = new AsyncLocalStorage<TunnelHandshake>();
+
 // Undici's Agent removes pools from its origin map when a graceful close begins.
 class RoutingPool extends UndiciPool {
   readonly #pools: Set<UndiciPool>;
 
-  readonly #connecting = new Set<net.Socket>();
+  readonly #connecting = new Set<Duplex>();
   #destroyReason?: Error;
 
-  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>) {
+  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>, tunnelOwner?: symbol) {
     const factory = options.factory ?? ((url, opts) => new UndiciClient(url, opts));
     super(origin, {
       ...options,
       factory: (url, opts: UndiciPool.Options) => {
         // The pool builds its connector from the native TLS and address-family options.
-        const connect = typeof opts.connect === "function" ? this.#track(opts.connect) : opts.connect;
+        const connect = typeof opts.connect === "function" ? this.#track(opts.connect, tunnelOwner) : opts.connect;
         return factory.call(this, url, { ...opts, connect });
       },
     });
@@ -507,21 +511,24 @@ class RoutingPool extends UndiciPool {
     pools.add(this);
   }
 
-  #track(connect: PoolConnector): PoolConnector {
+  #track(connect: PoolConnector, tunnelOwner: symbol | undefined): PoolConnector {
     const pool = this;
     return function (this: unknown, options, callback) {
-      let pending: net.Socket | undefined;
+      let pending: Duplex | undefined;
       let completed = false;
-      const result: unknown = connect.call(this, options, function (this: unknown, ...args) {
+      const retain = (socket: Duplex) => {
+        if (completed) return;
+        pending = socket;
+        if (pool.#destroyReason) socket.destroy(pool.#destroyReason);
+        else pool.#connecting.add(socket);
+      };
+      const invoke = () => connect.call(this, options, function (this: unknown, ...args) {
         completed = true;
         if (pending) pool.#connecting.delete(pending);
         return Reflect.apply(callback, this, args);
       });
-      if (!completed && result instanceof net.Socket) {
-        pending = result;
-        if (pool.#destroyReason) result.destroy(pool.#destroyReason);
-        else pool.#connecting.add(result);
-      }
+      const result: unknown = tunnelOwner ? tunnelHandshake.run({ owner: tunnelOwner, retain }, invoke) : invoke();
+      if (result instanceof net.Socket) retain(result);
       return result;
     };
   }
@@ -561,8 +568,34 @@ class RoutingPool extends UndiciPool {
   }
 }
 
+type TunnelOptions = Omit<Dispatcher.ConnectOptions, "origin">;
+type TunnelCallback = (err: Error | null, data: Dispatcher.ConnectData) => void;
+
+class TunnelEndpointPool extends RoutingPool {
+  readonly #owner: symbol | undefined;
+
+  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>, owner?: symbol) {
+    super(origin, options, pools);
+    this.#owner = owner;
+  }
+
+  public override connect(options: TunnelOptions): Promise<Dispatcher.ConnectData>;
+  public override connect(options: TunnelOptions, callback: TunnelCallback): void;
+  public override connect(options: TunnelOptions, callback?: TunnelCallback): Promise<Dispatcher.ConnectData> | void {
+    if (callback !== undefined) return super.connect(options, callback);
+    const handshake = tunnelHandshake.getStore();
+    const connected = super.connect(options);
+    if (!handshake || handshake.owner !== this.#owner) return connected;
+    // ProxyAgent starts origin TLS after awaiting this CONNECT. Its connector returns a promise.
+    return connected.then(response => {
+      if (response.statusCode === 200) handshake.retain(response.socket);
+      return response;
+    });
+  }
+}
+
 // Undici adds the legacy proxy-connection hint before the HTTPS proxy negotiates ALPN.
-class ProxyConnectPool extends RoutingPool {
+class ProxyConnectPool extends TunnelEndpointPool {
   public override dispatch(
     options: Dispatcher.DispatchOptions,
     handler: Dispatcher.DispatchHandler,
@@ -628,6 +661,7 @@ class DirectAgent extends UndiciAgent {
 function createProxyClientFactory(
   Pool: typeof RoutingPool,
   pools: Set<UndiciPool>,
+  tunnelOwner: symbol,
   defaults?: ProxylineUndiciOptions,
 ): UndiciProxyClientFactory {
   const { headersTimeout, bodyTimeout } = defaults ?? {};
@@ -643,6 +677,7 @@ function createProxyClientFactory(
         ...clientOptions,
       } as UndiciPool.Options,
       pools,
+      tunnelOwner,
     );
   };
 }
@@ -653,6 +688,7 @@ function createUndiciProxyAgent(
   pools: Set<UndiciPool>,
 ): UndiciProxyAgent {
   const endpoint = new URL(proxyUrl);
+  const tunnelOwner = Symbol();
   const token = resolveProxyAuthorization(endpoint);
   const proxyHostname = endpoint.hostname.replace(/^\[|\]$/g, "");
   const connect = options.undici?.connect;
@@ -669,8 +705,8 @@ function createUndiciProxyAgent(
     uri: proxyUrl,
     ...(token === undefined ? {} : { token }),
     // Application timeouts belong to the request pool. The CONNECT exchange has its own lifetime.
-    clientFactory: createProxyClientFactory(endpoint.protocol === "https:" ? ProxyConnectPool : RoutingPool, pools),
-    factory: createProxyClientFactory(RoutingPool, pools, options.undici),
+    clientFactory: createProxyClientFactory(endpoint.protocol === "https:" ? ProxyConnectPool : TunnelEndpointPool, pools, tunnelOwner),
+    factory: createProxyClientFactory(RoutingPool, pools, tunnelOwner, options.undici),
     ...(proxyTls !== undefined ? { proxyTls } : {}),
   } as ConstructorParameters<typeof UndiciProxyAgent>[0]);
 }

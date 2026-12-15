@@ -2589,6 +2589,66 @@ test("dispatcher destruction closes a pending TLS handshake", { timeout: 15000 }
   }
 });
 
+test("dispatcher destruction closes a pending origin TLS handshake after CONNECT", { timeout: 15000 }, async () => {
+  const cert = await createProxyTestCertificate({ ipAddresses: ["127.0.0.1"] });
+  for (const protocol of ["http", "h2"]) {
+    const streams = new Set<Duplex>();
+    const sessions = new Set<http2.ServerHttp2Session>();
+    const peer = protocol === "http" ? http.createServer() : http2.createSecureServer({ key: cert.privateKey, cert: cert.certificate });
+    const handshakes: Buffer[] = [];
+    let onHello!: () => void;
+    const hello = new Promise<void>(resolve => { onHello = resolve; });
+    const accept = (socket: Duplex) => {
+      streams.add(socket);
+      socket.on("error", () => {});
+      socket.once("close", () => streams.delete(socket));
+      socket.once("data", (data: Buffer) => { handshakes.push(data); onHello(); });
+    };
+    if (protocol === "http") {
+      peer.on("connect", (_req, socket: Duplex) => {
+        socket.once("end", () => socket.end());
+        accept(socket);
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      });
+    } else {
+      peer.on("session", (session: http2.ServerHttp2Session) => {
+        sessions.add(session);
+        session.once("close", () => sessions.delete(session));
+      });
+      peer.on("stream", (stream: http2.ServerHttp2Stream) => {
+        accept(stream);
+        stream.respond({ ":status": 200 });
+      });
+    }
+    peer.listen(0, "127.0.0.1");
+    await once(peer, "listening");
+    const scheme = protocol === "http" ? "http" : "https";
+    const proxyUrl = `${scheme}://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+    const handle = installGlobalProxy({ mode: "managed", proxyUrl, proxyTls: { ca: cert.certificate } });
+    const dispatcher = handle.createUndiciDispatcher();
+    try {
+      const response = dispatcher.request({ origin: "https://origin.test", path: "/", method: "GET" }).catch((e: unknown) => e);
+      await hello;
+      assert.equal(handshakes[0]?.[0], 22);
+      assert.equal(handshakes[0]?.[5], 1);
+      const [stream] = streams;
+      assert.ok(stream);
+      const closed = once(stream, "close", { signal: AbortSignal.timeout(2500) });
+      const reason = new Error("owner retired during tunneled TLS");
+      const [result] = await Promise.all([response, dispatcher.destroy(reason), closed.catch(cause => {
+        throw new Error(`${protocol} CONNECT peer stayed open after dispatcher destruction`, { cause });
+      })]);
+      assert.equal(result, reason);
+    } finally {
+      for (const stream of streams) stream.destroy();
+      for (const session of sessions) session.destroy();
+      await dispatcher.destroy();
+      handle.stop();
+      await new Promise<void>(resolve => peer.close(() => resolve()));
+    }
+  }
+});
+
 test("destroying a direct helper leaves caller-retired pools alone", { timeout: 8000 }, async t => {
   const server = http.createServer((_req, res) => res.end("ok"));
   server.listen(0, "127.0.0.1");
