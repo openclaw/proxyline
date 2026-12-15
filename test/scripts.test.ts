@@ -75,6 +75,24 @@ test("docs builder preserves code through a closing fence or the end of the page
   assert.ok(html.includes('<pre><code class="language-text">last &lt;line&gt;</code></pre>'));
 });
 
+test("docs directives inside fenced examples are literal", (t) => {
+  const fixture = createDocsFixture(t);
+  fs.writeFileSync(path.join(fixture, "docs", "getting-started.md"), "# Guide\n");
+  fs.writeFileSync(path.join(fixture, "docs", "README.md"), [
+    "# Home {: .page}", "", "prose {: .outside}", "{: .standalone}", "",
+    "> ```text", "> quoted {: .inside}", "> ```", "",
+    "| first | second |", "| --- | --- |", "| a | b |",
+    "```text", "``` {: .example}", "{: .note}", "still code",
+  ].join("\n"));
+  const result = runDocsBuild(fixture);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const html = fs.readFileSync(path.join(fixture, "dist", "docs-site", "index.html"), "utf8");
+  assert.ok(html.includes("<p>prose</p>"));
+  assert.doesNotMatch(html, /\{:\s*\.(?:page|outside|standalone)\}/);
+  assert.ok(html.includes('<pre><code class="language-text">quoted {: .inside}</code></pre>'));
+  assert.ok(html.includes('<pre><code class="language-text">``` {: .example}\n{: .note}\nstill code</code></pre>'));
+});
+
 test("docs builder rejects duplicate output paths", (t) => {
   const fixture = createDocsFixture(t);
   fs.writeFileSync(
