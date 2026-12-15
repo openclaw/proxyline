@@ -3637,6 +3637,36 @@ test("CONNECT helper sends proxy authorization from proxy URL credentials", asyn
   }
 });
 
+test("CONNECT rejects malformed proxy credentials before opening a connection", { timeout: 5_000 }, async () => {
+  let connections = 0;
+  const peer = net.createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  try {
+    const { port } = peer.address() as AddressInfo;
+    for (const scheme of ["http", "https"]) {
+      for (const userinfo of ["user%ZZ:password", "user:pass%ZZ"]) {
+        const options = {
+          proxyUrl: `${scheme}://${userinfo}@127.0.0.1:${port}`,
+          targetHost: "destination.test",
+          targetPort: 443,
+        };
+        await assert.rejects(openProxyConnectTunnel(options), { code: "INVALID_PROXY_USERINFO" });
+        await assert.rejects(openProxyConnectTunnel({ ...options, targetPort: 0 }), { code: "INVALID_CONNECT_TARGET" });
+        await assert.rejects(openProxyConnectTunnel({ ...options, signal: AbortSignal.abort() }), { code: "CONNECT_FAILED" });
+      }
+    }
+    assert.equal(connections, 0);
+  } finally {
+    const closed = once(peer, "close");
+    peer.close();
+    await closed;
+  }
+});
+
 test("CONNECT helper rejects invalid proxy userinfo through its promise", async () => {
   const lab = await startProxyLab();
   const target = new URL(lab.targetUrl);

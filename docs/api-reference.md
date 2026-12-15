@@ -88,6 +88,7 @@ Codes:
 - `UNSUPPORTED_PROXY_PROTOCOL` — proxy URL scheme is not `http://` or `https://`.
 - `RUNTIME_ALREADY_ACTIVE` — another Proxyline runtime is already installed.
 - `CONNECT_FAILED` — `openProxyConnectTunnel` failed (bad response, timeout, header overrun, or socket error).
+- `INVALID_PROXY_USERINFO` — the proxy username or password contains invalid percent encoding. The CONNECT helper rejects it before dialing the proxy.
 - `INVALID_CONNECT_TARGET` — `openProxyConnectTunnel` received an empty or unsafe target host, invalid bracket syntax, or an invalid target port.
 
 ## Types

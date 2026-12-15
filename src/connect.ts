@@ -91,9 +91,8 @@ function assertSupportedConnectProxyProtocol(proxy: URL): void {
   }
 }
 
-function writeConnectRequest(socket: net.Socket, proxy: URL, target: string): void {
+function writeConnectRequest(socket: net.Socket, target: string, authorization: string | undefined): void {
   const headers = [`CONNECT ${target} HTTP/1.1`, `Host: ${target}`, "Proxy-Connection: Keep-Alive"];
-  const authorization = resolveProxyAuthorization(proxy);
   if (authorization !== undefined) {
     headers.push(`Proxy-Authorization: ${authorization}`);
   }
@@ -119,6 +118,7 @@ export async function openProxyConnectTunnel(
     const response = new ConnectResponseReader();
     let cancelTimeout: (() => void) | undefined;
     let socket: ProxySocket | undefined;
+    let authorization: string | undefined;
 
     const cleanup = (): void => {
       cancelTimeout?.();
@@ -161,7 +161,7 @@ export async function openProxyConnectTunnel(
         return;
       }
       try {
-        writeConnectRequest(socket, proxy, target);
+        writeConnectRequest(socket, target, authorization);
       } catch (error) {
         fail(error);
       }
@@ -218,6 +218,7 @@ export async function openProxyConnectTunnel(
       if (settled) return;
       const proxyConnect = options.proxyConnect;
       if (settled) return;
+      authorization = resolveProxyAuthorization(proxy);
       if (connectTimeoutMs !== undefined && Number.isFinite(connectTimeoutMs)) {
         cancelTimeout = scheduleConnectTimeout(connectTimeoutMs, () => {
           fail(new Error(`proxy CONNECT timed out after ${connectTimeoutMs}ms`));
