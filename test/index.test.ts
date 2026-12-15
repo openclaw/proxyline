@@ -924,6 +924,15 @@ test("unreadable replacement callbacks preserve the existing installation", () =
   } finally { h.stop(); }
 });
 
+test("nested proxy environments restore the outer value after a failure", () => {
+  withProxyEnv({ HTTP_PROXY: "http://outer.test" }, () => {
+    assert.throws(() => withProxyEnv({ http_proxy: "http://inner.test" }, () => {
+      throw new Error("fixture failure");
+    }), /fixture failure/);
+    assert.equal(process.env.HTTP_PROXY, "http://outer.test");
+  });
+});
+
 test("ambient installs ignore the managed bypass callback", () => {
   const config = {
     mode: "ambient" as const,

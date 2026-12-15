@@ -10,9 +10,10 @@ export function withProxyEnv<T>(env: Record<string, string | undefined>, run: ()
     "all_proxy",
     "no_proxy",
   ] as const;
-  const previous: Record<string, string | undefined> = {};
+  const aliases = new Set<string>(keys);
+  const previous = Object.entries(process.env).filter(([key]) =>
+    aliases.has(process.platform === "win32" ? key.toUpperCase() : key));
   for (const key of keys) {
-    previous[key] = process.env[key];
     delete process.env[key];
   }
   for (const [key, value] of Object.entries(env)) {
@@ -23,12 +24,9 @@ export function withProxyEnv<T>(env: Record<string, string | undefined>, run: ()
   try {
     return run();
   } finally {
-    for (const key of keys) {
-      if (previous[key] === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = previous[key];
-      }
+    for (const key of keys) delete process.env[key];
+    for (const [key, value] of previous) {
+      if (value !== undefined) process.env[key] = value;
     }
   }
 }
