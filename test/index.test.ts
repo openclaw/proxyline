@@ -478,6 +478,35 @@ test("managed undici helper close and destroy callbacks mark dispatchers closed"
   }
 });
 
+test("a request error handler can join destruction while other origins are pending", async () => {
+  const handle = installProxyline({ mode: "managed", proxyUrl: "http://127.0.0.1:9" });
+  try {
+    for (const protocol of ["http", "https"]) {
+      for (const graceful of [false, true]) {
+        const dispatcher = handle.createUndiciDispatcher();
+        const first = new Error("owner stopped");
+        const errors: Error[] = [];
+        let nested: Promise<void> | undefined;
+        for (const host of ["one.test", "two.test"]) {
+          dispatcher.dispatch({ ...dispatchOptions, origin: `${protocol}://${host}` }, closedDispatchHandler(error => {
+            errors.push(error);
+            if (errors.length === 1) nested = dispatcher.destroy(new Error("nested stop"));
+          }));
+        }
+        const closing = graceful ? dispatcher.close() : undefined;
+        const destroying = dispatcher.destroy(first);
+        await Promise.all([closing, destroying, nested]);
+        assert.equal(nested, destroying);
+        assert.equal(errors.length, 2);
+        assert.equal(errors[0], first);
+        assert.equal(errors[1], first);
+      }
+    }
+  } finally {
+    handle.stop();
+  }
+});
+
 test("dispatch stops when the bypass callback destroys its dispatcher", async () => {
   const cause = new Error("policy stopped dispatcher");
   const handle = installProxyline({

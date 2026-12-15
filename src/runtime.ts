@@ -646,7 +646,13 @@ class RoutingDispatcher extends Dispatcher {
   ): Promise<void> | void {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const destroyCallback = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    const destroying = this.#destroying ??= this.#destroyAll(error);
+    if (this.#destroying === undefined) {
+      // A child's error handler may synchronously call destroy() again.
+      let settle!: (result: Promise<void>) => void;
+      this.#destroying = new Promise<void>(resolve => { settle = resolve; });
+      settle(this.#destroyAll(error));
+    }
+    const destroying = this.#destroying;
     if (destroyCallback === undefined) {
       return destroying;
     }
