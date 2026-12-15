@@ -19,7 +19,7 @@ Event types:
 - `runtime.installed` — fired once at install. Includes `mode`, `active`, and the redacted `proxyUrl`.
 - `runtime.stopped` — fired from `handle.stop()`. Includes `mode`.
 - `decision` — fired from every `explain()` call. Includes the full decision.
-- `warning` — reserved for future runtime diagnostics.
+- `warning` — an owned resource that rejects asynchronous destruction emits `RUNTIME_CLEANUP_FAILED`. The message omits the underlying error details.
 
 `runtime.installed` is the cleanest place to confirm "this is the proxy we're actually using" in logs.
 

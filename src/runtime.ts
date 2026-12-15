@@ -63,6 +63,7 @@ type RuntimeInstall = {
   restore: Array<() => void>;
   restorePending: boolean;
   pendingDestruction?: Set<http.Agent | Dispatcher>;
+  onEvent: ProxylineOptions["onEvent"];
   destroying?: boolean;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
@@ -823,6 +824,7 @@ function installRuntime(
     bypassPolicy: ProxylineBypassPolicy | undefined;
     proxyUrl: URL | undefined;
     undici: ProxylineUndiciOptions | undefined;
+    onEvent: ProxylineOptions["onEvent"];
   },
 ): RuntimeInstall {
   const state = runtimeState();
@@ -850,6 +852,7 @@ function installRuntime(
     bypassPolicy: options.bypassPolicy,
     installedDispatcher,
     mode,
+    onEvent: options.onEvent,
     nodeHttpAgent,
     nodeHttpsAgent,
     requestOwner,
@@ -915,7 +918,13 @@ function stopRuntime(runtime: RuntimeInstall): void {
   try {
     for (const resource of runtime.pendingDestruction) {
       try {
-        void resource.destroy();
+        const completion = resource.destroy();
+        if (completion !== undefined) {
+          void Promise.resolve(completion).catch(() => emit(runtime.onEvent, {
+            type: "warning", code: "RUNTIME_CLEANUP_FAILED",
+            message: "An owned runtime resource failed to finish shutting down.",
+          }));
+        }
         runtime.pendingDestruction.delete(resource);
       } catch (error) {
         errors.push(error);
@@ -987,6 +996,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
           bypassPolicy,
           proxyUrl,
           undici,
+          onEvent,
         },
       )
     : undefined;

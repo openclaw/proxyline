@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import test from "node:test";
-import type { Dispatcher } from "undici";
+import { getGlobalDispatcher, type Dispatcher } from "undici";
 import {
   createAmbientNodeProxyAgent,
   hasAmbientNodeProxyConfigured,
@@ -888,6 +888,41 @@ test("CONNECT helper rejects unsupported proxy schemes with the documented code"
     (error: unknown) =>
       error instanceof ProxylineError && error.code === "UNSUPPORTED_PROXY_PROTOCOL",
   );
+});
+
+test("a rejected runtime cleanup is reported to the original installation", { timeout: 5000 }, async () => {
+  const events: ProxylineEvent[] = [];
+  const nextEvents: ProxylineEvent[] = [];
+  let observed!: () => void;
+  const warning = new Promise<void>(resolve => { observed = resolve; });
+  let rejectCleanup!: (error: Error) => void;
+  const cleanup = new Promise<void>((_, reject) => { rejectCleanup = reject; });
+  const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const handle = installProxyline({ ...options, onEvent: event => {
+    events.push(event);
+    if (event.type === "warning") observed();
+  } });
+  const owned = getGlobalDispatcher();
+  const destroy = owned.destroy.bind(owned);
+  Object.defineProperty(owned, "destroy", {
+    configurable: true,
+    value: () => Promise.all([destroy(), cleanup]).then(() => {}),
+  });
+  let next: ReturnType<typeof installProxyline> | undefined;
+  try {
+    handle.stop();
+    next = installProxyline({ ...options, onEvent: event => nextEvents.push(event) });
+    rejectCleanup(new Error("fixture cleanup detail"));
+    await warning;
+    assert.deepEqual(events.map(event => event.type), ["runtime.installed", "runtime.stopped", "warning"]);
+    assert.deepEqual(events.at(-1), {
+      type: "warning", code: "RUNTIME_CLEANUP_FAILED", message: "An owned runtime resource failed to finish shutting down.",
+    });
+    assert.deepEqual(nextEvents.map(event => event.type), ["runtime.installed"]);
+  } finally {
+    handle.stop();
+    next?.stop();
+  }
 });
 
 test("failed agent cleanup keeps the handle unavailable and retries only unfinished resources", () => {

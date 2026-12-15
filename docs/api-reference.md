@@ -214,7 +214,7 @@ type ProxylineEvent =
   | Readonly<{ type: "warning"; code: string; message: string }>;
 ```
 
-`decision` events fire from inside `explain()`. `runtime.installed` and `runtime.stopped` fire from `installProxyline` and `handle.stop()` respectively. `warning` is reserved for future runtime diagnostics.
+`decision` events fire from inside `explain()`. `runtime.installed` and `runtime.stopped` fire from `installProxyline` and `handle.stop()` respectively. An asynchronous cleanup failure emits a `warning` with code `RUNTIME_CLEANUP_FAILED` to the original installation’s observer.
 
 ### `ExplainOptions`
 
