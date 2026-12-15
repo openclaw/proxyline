@@ -82,9 +82,9 @@ function runtimeState(): RuntimeState {
   return host[runtimeStateKey] ??= {};
 }
 
-type CompatibleDispatchHandler = Dispatcher.DispatchHandler & {
-  onError?: (error: Error) => void;
-  onResponseError?: (controller: Dispatcher.DispatchController | null, error: Error) => void;
+type CompatibleDispatchHandler = {
+  onError?: (error: unknown) => void;
+  onResponseError?: (controller: Dispatcher.DispatchController | null, error: unknown) => void;
 };
 
 // Node's global fetch types come from bundled undici-types, while the runtime
@@ -674,9 +674,9 @@ function httpForwardOptions(options: Dispatcher.DispatchOptions): Dispatcher.Dis
   });
 }
 
-function reportClosedDispatchError(
+function reportDispatchError(
   handler: Dispatcher.DispatchHandler,
-  error: Error,
+  error: unknown,
 ): boolean {
   const compatibleHandler = handler as CompatibleDispatchHandler;
   if (compatibleHandler.onResponseError !== undefined) {
@@ -715,19 +715,21 @@ class RoutingDispatcher extends Dispatcher {
     options: Dispatcher.DispatchOptions,
     handler: Dispatcher.DispatchHandler,
   ): boolean {
-    if (this.#closedError !== undefined) {
-      return reportClosedDispatchError(handler, this.#closedError);
+    if (this.#closedError !== undefined) return reportDispatchError(handler, this.#closedError);
+    let target: Dispatcher;
+    let outgoing: Dispatcher.DispatchOptions;
+    try {
+      outgoing = normalizeUndiciDispatchOptions(options);
+      const url = resolveUndiciDispatchUrl(outgoing);
+      const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici", outgoing.path);
+      // A bypass callback may synchronously close the dispatcher.
+      if (this.#closedError !== undefined) throw this.#closedError;
+      target = proxyUrl === "" ? this.#directDispatcher : this.#proxyDispatcher(proxyUrl);
+      if (proxyUrl !== "" && url?.startsWith("http:")) outgoing = httpForwardOptions(outgoing);
+    } catch (error) {
+      return reportDispatchError(handler, error);
     }
-    const normalizedOptions = normalizeUndiciDispatchOptions(options);
-    const url = resolveUndiciDispatchUrl(normalizedOptions);
-    const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici", normalizedOptions.path);
-    // A bypass callback may synchronously close the dispatcher.
-    if (this.#closedError !== undefined) {
-      return reportClosedDispatchError(handler, this.#closedError);
-    }
-    if (proxyUrl === "") return this.#directDispatcher.dispatch(normalizedOptions, handler);
-    const dispatcher = this.#proxyDispatcher(proxyUrl);
-    return dispatcher.dispatch(url?.startsWith("http:") ? httpForwardOptions(normalizedOptions) : normalizedOptions, handler);
+    return target.dispatch(outgoing, handler);
   }
 
   public override close(callback: () => void): void;

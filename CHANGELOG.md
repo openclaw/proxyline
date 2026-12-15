@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release Undici request signals and report errors through the caller’s handler when routing fails before dispatch.
+
 - Report rejected asynchronous runtime cleanup to the installation’s event observer.
 
 - Retry unfinished runtime cleanup after an owned agent throws during stop, and refuse compatible reuse until cleanup completes.

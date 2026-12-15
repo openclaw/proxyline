@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { withProxyEnv } from "./support/proxy-env.js";
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -922,6 +923,42 @@ test("a rejected runtime cleanup is reported to the original installation", { ti
   } finally {
     handle.stop();
     next?.stop();
+  }
+});
+
+test("Undici preparation failures release the request signal and notify the handler once", async () => {
+  const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    const signal = new AbortController().signal;
+    await assert.rejects(dispatcher.request({ ...dispatchOptions, origin: "", signal }), { code: "ERR_INVALID_URL" });
+    assert.equal(getEventListeners(signal, "abort").length, 0);
+    const failure = new Error("invalid request fixture");
+    const options = {
+      ...dispatchOptions,
+      get origin(): string { throw failure; },
+    };
+    let calls = 0;
+    assert.equal(dispatcher.dispatch(options, {
+      onResponseError(controller, error) {
+        assert.equal(controller, null);
+        assert.equal(error, failure);
+        calls++;
+      },
+    }), false);
+    assert.equal(calls, 1);
+    const legacy = { onError(error: Error) { assert.equal(error, failure); calls++; } };
+    assert.equal(dispatcher.dispatch(options, legacy as Dispatcher.DispatchHandler), false);
+    assert.equal(calls, 2);
+    assert.throws(() => dispatcher.dispatch(options, {}), error => error === failure);
+    const callbackError = new Error("handler fixture");
+    assert.throws(() => dispatcher.dispatch(options, {
+      onResponseError() { calls++; throw callbackError; },
+    }), error => error === callbackError);
+    assert.equal(calls, 3);
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
   }
 });
 
