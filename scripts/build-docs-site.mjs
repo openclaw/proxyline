@@ -722,7 +722,7 @@ function validateLinks(outputDir) {
     const html = fs.readFileSync(file, "utf8");
     for (const match of html.matchAll(/href="([^"]+)"/g)) {
       const href = match[1];
-      if (/^(#|https?:|mailto:|tel:|javascript:)/.test(href)) continue;
+      if (/^(https?:|mailto:|tel:|javascript:)/.test(href)) continue;
       const [rawPath, anchor = ""] = href.split("#");
       const targetPath = rawPath
         ? path.resolve(path.dirname(file), rawPath)

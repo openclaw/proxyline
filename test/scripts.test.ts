@@ -129,6 +129,16 @@ test("docs permalinks cannot escape or alias another output", (t) => {
   assert.match(runDocsBuild(fixture).stderr, /Duplicate docs output path/);
 });
 
+test("docs builder validates same-page fragment links", (t) => {
+  const fixture = createDocsFixture(t);
+  const page = path.join(fixture, "docs", "README.md");
+  fs.writeFileSync(path.join(fixture, "docs", "getting-started.md"), "# Guide\n");
+  fs.writeFileSync(page, "# Home\n\n## Details\n\n[valid](#details) [top](#)\n");
+  assert.equal(runDocsBuild(fixture).status, 0);
+  fs.appendFileSync(page, "\n[missing](#typo)\n");
+  assert.match(runDocsBuild(fixture).stderr, /#typo -> missing anchor/);
+});
+
 test("CRLF frontmatter selects the same permalink as LF", (t) => {
   const fixture = createDocsFixture(t);
   fs.writeFileSync(path.join(fixture, "docs", "README.md"), "# Home\n");

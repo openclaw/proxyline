@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Validate same-page anchor links when building the documentation site.
+
 - Validate documentation permalinks before writing pages and detect equivalent output paths.
 
 - Honor docs frontmatter and permalinks with Windows line endings.
