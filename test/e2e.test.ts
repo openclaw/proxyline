@@ -240,6 +240,30 @@ class FakeProxySocket extends Duplex {
 }
 
 for (const transport of ["forward", "connect"] as const) {
+  test(`already-aborted ${transport} requests preserve the caller's reason before routing`, async () => {
+    const reason = new Error("caller cancelled");
+    let resolutions = 0;
+    const agent = createNodeProxyAgent({
+      active: true,
+      describeProxy: () => undefined,
+      explain: () => { throw new Error("unused"); },
+      getProxyForUrl: () => { resolutions++; return "http://127.0.0.1:1"; },
+    }, undefined, transport === "forward" ? "http" : "https");
+    try {
+      const client = transport === "forward" ? http : https;
+      const req = client.get(`${transport === "forward" ? "http" : "https"}://origin.test/`, {
+        agent, signal: AbortSignal.abort(reason),
+      });
+      const errors: Error[] = [];
+      req.on("error", error => errors.push(error));
+      await new Promise<void>(resolve => req.once("close", resolve));
+      assert.equal(errors.length, 1);
+      assert.equal((errors[0] as NodeJS.ErrnoException).code, "ABORT_ERR");
+      assert.equal(errors[0]?.cause, reason);
+      assert.equal(resolutions, 0);
+    } finally { agent.destroy(); }
+  });
+
   test(`pending ${transport} requests preserve caller destruction errors`, { timeout: 10_000 }, async () => {
     const lab = await startProxyLab(
       transport === "forward" ? { secureProxy: true } : { secureTarget: true },

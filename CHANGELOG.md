@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the caller's abort reason and skip routing when a Node request starts with an already-aborted signal.
+
 - Honor long CONNECT handshake deadlines without reducing them to a one-millisecond timer.
 
 - Omit proxy-supplied reason phrases from raw CONNECT and Node HTTPS handshake errors while preserving the HTTP status code.

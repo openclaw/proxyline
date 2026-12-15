@@ -964,6 +964,11 @@ export class ProxylineNodeProxyAgent extends http.Agent {
   }
 
   public addRequest(req: http.ClientRequest, options: NodeAgentRequestOptions): void {
+    if (req.destroyed) {
+      // Node retains the original destroy error and emits it on the socketless handoff.
+      (req.onSocket as (socket: net.Socket | null) => void)(null);
+      return;
+    }
     const stackProtocol = this.#callStackProtocol();
     const agentOptions =
       stackProtocol === "https" && options.secureEndpoint !== true
