@@ -502,14 +502,22 @@ class RoutingPool extends UndiciPool {
   }
 }
 
-function createProxyClientFactory(draining: Set<UndiciPool>): UndiciProxyClientFactory {
+function createProxyClientFactory(
+  draining: Set<UndiciPool>,
+  defaults: ProxylineUndiciOptions | undefined,
+): UndiciProxyClientFactory {
+  const { headersTimeout, bodyTimeout } = defaults ?? {};
   return (origin: URL, options: object): Dispatcher => {
     const clientOptions = isObjectRecord(options)
       ? { ...options, connect: stripIpServernameFromConnect(options.connect) }
       : options;
     return new RoutingPool(
       origin,
-      clientOptions as UndiciPool.Options,
+      {
+        ...(headersTimeout === undefined ? {} : { headersTimeout }),
+        ...(bodyTimeout === undefined ? {} : { bodyTimeout }),
+        ...clientOptions,
+      } as UndiciPool.Options,
       draining,
     );
   };
@@ -532,7 +540,7 @@ function createUndiciProxyAgent(
           ...(net.isIP(proxyHostname) === 6 ? { checkServerIdentity: checkProxyServerIdentity } : {}),
         }
       : undefined;
-  const dispatcherFactory = createProxyClientFactory(draining);
+  const dispatcherFactory = createProxyClientFactory(draining, options.undici);
   return new UndiciProxyAgent({
     ...options.undici,
     uri: proxyUrl,

@@ -1785,6 +1785,43 @@ test("ambient mode honors lower-case proxy env variables", async () => {
   }
 });
 
+test("forwarded Undici requests inherit pool timeouts and honor per-request overrides", async () => {
+  const peer = http.createServer((req, res) => {
+    const body = new URL(req.url!).pathname === "/body";
+    if (body) {
+      res.writeHead(200, { "content-length": "2" });
+      res.write("a");
+    }
+    const timer = setTimeout(() => res.end(body ? "b" : "ok"), 2100);
+    res.once("close", () => clearTimeout(timer));
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const proxy = installGlobalProxy({
+    mode: "managed",
+    proxyUrl: `http://127.0.0.1:${(peer.address() as AddressInfo).port}`,
+    undici: { headersTimeout: 100, bodyTimeout: 100 },
+  });
+  const owned = proxy.createUndiciDispatcher();
+  const read = async (dispatcher: Dispatcher, path: string, overrides: Partial<Dispatcher.RequestOptions> = {}) => {
+    const reply = await dispatcher.request({ origin: "http://destination.test", method: "GET", path, ...overrides });
+    return reply.body.text();
+  };
+  try {
+    await Promise.all([
+      assert.rejects(read(owned, "/headers"), { code: "UND_ERR_HEADERS_TIMEOUT" }),
+      assert.rejects(read(getGlobalDispatcher(), "/body"), { code: "UND_ERR_BODY_TIMEOUT" }),
+      read(owned, "/headers", { headersTimeout: 0 }).then(text => assert.equal(text, "ok")),
+      read(owned, "/body", { bodyTimeout: 0 }).then(text => assert.equal(text, "ab")),
+    ]);
+  } finally {
+    await owned.destroy();
+    proxy.stop();
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
+  }
+});
+
 test("Undici uses the configured address family options when dialing a proxy", async (t) => {
   const plain = t.mock.method(net, "connect");
   const secure = t.mock.method(tls, "connect");

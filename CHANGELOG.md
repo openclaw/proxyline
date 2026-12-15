@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor Undici header and body timeout defaults on forwarded requests, including per-request overrides.
+
 - Apply configured Undici address family selection and attempt timeouts when connecting to an HTTP or HTTPS proxy.
 
 - Preserve the caller's abort reason and skip routing when a Node request starts with an already-aborted signal.
