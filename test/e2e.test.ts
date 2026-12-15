@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { withProxyEnv } from "./support/proxy-env.js";
-import { getEventListeners, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import http from "node:http";
 import http2 from "node:http2";
 import https from "node:https";
@@ -2646,6 +2646,47 @@ test("dispatcher destruction closes a pending origin TLS handshake after CONNECT
       handle.stop();
       await new Promise<void>(resolve => peer.close(() => resolve()));
     }
+  }
+});
+
+test("a throwing queued signal listener cannot retain a pending TLS socket", { timeout: 12000 }, async () => {
+  const peer = net.createServer();
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const origin = `https://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+  try {
+    for (const routed of [true, false]) {
+      const handle = installGlobalProxy({ mode: "managed", proxyUrl: "http://proxy.test", bypassPolicy: () => true });
+      if (!routed) handle.stop();
+      const dispatcher = handle.createUndiciDispatcher();
+      let socket: net.Socket | undefined;
+      try {
+        const connected = once(peer, "connection", { signal: AbortSignal.timeout(2500) });
+        const options = { origin, path: "/", method: "GET" } as const;
+        const first = dispatcher.request(options).catch((error: unknown) => error);
+        [socket] = await connected as [net.Socket];
+        const [hello] = await once(socket, "data", { signal: AbortSignal.timeout(2500) });
+        assert.equal(hello[5], 1);
+        const reason = new Error("retired during handshake");
+        const hookError = new Error("listener cleanup failed");
+        const signal = new EventEmitter();
+        signal.on("removeListener", event => { if (event === "abort") throw hookError; });
+        void dispatcher.request({ ...options, signal }).catch(() => {});
+        void dispatcher.close().catch(() => {});
+        const closed = once(socket, "close", { signal: AbortSignal.timeout(2500) });
+        const [failure, requestError] = await Promise.all([
+          dispatcher.destroy(reason).catch((error: unknown) => error), first, closed,
+        ]);
+        assert.equal(failure, hookError);
+        assert.equal(requestError, reason);
+      } finally {
+        socket?.destroy();
+        await dispatcher.destroy().catch(() => {});
+        handle.stop();
+      }
+    }
+  } finally {
+    await new Promise<void>(resolve => peer.close(() => resolve()));
   }
 });
 

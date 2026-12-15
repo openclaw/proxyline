@@ -553,9 +553,12 @@ class RoutingPool extends UndiciPool {
     if (done === undefined) return super.destroy(error);
     if (typeof done !== "function") return super.destroy(error, done);
     this.#destroyReason ??= error ?? new undiciErrors.ClientDestroyedError();
-    super.destroy(this.#destroyReason, this.#releaseAfter(done));
-    for (const socket of this.#connecting) socket.destroy(this.#destroyReason);
-    this.#connecting.clear();
+    try {
+      super.destroy(this.#destroyReason, this.#releaseAfter(done));
+    } finally {
+      for (const socket of this.#connecting) socket.destroy(this.#destroyReason);
+      this.#connecting.clear();
+    }
   }
 
   #releaseAfter(callback: () => void): () => void {
