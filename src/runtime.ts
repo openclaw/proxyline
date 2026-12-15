@@ -636,11 +636,6 @@ function createUndiciProxyAgent(
 function normalizeUndiciDispatchOptions(
   options: Dispatcher.DispatchOptions,
 ): Dispatcher.DispatchOptions {
-  const origin = options.origin?.toString();
-  if (origin !== undefined && /^https?:\/\/[^/?#]+\/$/i.test(origin)) {
-    // The HTTP proxy prepends origin to path verbatim when it sends absolute form.
-    options = { ...options, origin: origin.slice(0, -1) };
-  }
   let path = options.path;
   if (options.origin !== undefined && /^https?:\/\//i.test(path)) {
     const absolute = new URL(path);
@@ -709,7 +704,19 @@ class RoutingDispatcher extends Dispatcher {
     if (this.#closedError !== undefined) {
       return reportClosedDispatchError(handler, this.#closedError);
     }
-    const dispatcher = proxyUrl === "" ? this.#directDispatcher : this.#proxyDispatcher(proxyUrl);
+    if (proxyUrl === "") return this.#directDispatcher.dispatch(normalizedOptions, handler);
+    const dispatcher = this.#proxyDispatcher(proxyUrl);
+    const { origin } = normalizedOptions;
+    if (typeof origin === "string" || origin instanceof URL) {
+      const raw = typeof origin === "string" ? origin : origin.href;
+      if (/^https?:\/\/[^/?#]+\/$/i.test(raw) && Object.prototype.propertyIsEnumerable.call(normalizedOptions, "origin")) {
+        // ProxyAgent reads headers before spreading options, then prepends origin to the wire path.
+        const headers = normalizedOptions.headers;
+        const forwarded = { ...normalizedOptions, origin: raw.slice(0, -1) };
+        if (headers !== undefined) forwarded.headers = headers;
+        return dispatcher.dispatch(forwarded, handler);
+      }
+    }
     return dispatcher.dispatch(normalizedOptions, handler);
   }
 

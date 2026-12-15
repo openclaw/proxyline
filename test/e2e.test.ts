@@ -2776,6 +2776,35 @@ test("a trailing slash on an Undici origin preserves the forwarded request targe
   }
 });
 
+test("normalizing a forwarded origin preserves inherited query fields and origin validation", async () => {
+  const lab = await startProxyLab();
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const dispatcher = handle.createUndiciDispatcher();
+  const path = "/inventory";
+  try {
+    const origin = lab.targetUrl + "/";
+    const options = Object.assign(Object.create({ query: { tag: ["a", "b"] } }), { method: "GET", origin, path });
+    const remove = handle.registerBypass({ url: lab.targetUrl + path + "?tag=a&tag=b", surface: "undici" });
+    try {
+      const response = await dispatcher.request(options);
+      await response.body.text();
+      assert.equal(lab.events.some(event => event.type === "request"), false);
+    } finally { remove(); }
+    for (const direct of [false, true]) {
+      const release = direct ? handle.registerBypass({ url: lab.targetUrl + path, surface: "undici" }) : undefined;
+      try {
+        for (const invalid of [Object(origin), { toString: () => origin }]) {
+          await assert.rejects(dispatcher.request({ origin: invalid, path, method: "GET" }), { code: "UND_ERR_INVALID_ARG" });
+        }
+      } finally { release?.(); }
+    }
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("low-level Undici bypass decisions include the transmitted query", async () => {
   const lab = await startProxyLab();
   const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
