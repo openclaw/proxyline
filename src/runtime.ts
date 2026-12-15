@@ -495,15 +495,31 @@ type PoolConnector = Extract<UndiciPool.Options["connect"], (...args: never[]) =
 type TunnelHandshake = { owner: symbol; retain: (socket: Duplex) => void };
 const tunnelHandshake = new AsyncLocalStorage<TunnelHandshake>();
 
+// Undici's native Agent expects its children's shutdown promises to fulfill.
+class OwnedPools extends Set<UndiciPool> {
+  cleanupFailures: unknown[] | undefined;
+
+  public async retire(run: () => Promise<void>): Promise<void> {
+    const failures: unknown[] = [];
+    this.cleanupFailures = failures;
+    try {
+      await run();
+      if (failures.length) throw failures[0];
+    } finally {
+      this.cleanupFailures = undefined;
+    }
+  }
+}
+
 // Undici's Agent removes pools from its origin map when a graceful close begins.
 class RoutingPool extends UndiciPool {
-  readonly #pools: Set<UndiciPool>;
+  readonly #pools: OwnedPools;
 
   readonly #connecting = new Set<Duplex>();
   #cleanupFailures: unknown[] | undefined;
   #destroyReason?: Error;
 
-  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>, tunnelOwner?: symbol) {
+  public constructor(origin: string | URL, options: UndiciPool.Options, pools: OwnedPools, tunnelOwner?: symbol) {
     const factory = options.factory ?? ((url, opts) => new UndiciClient(url, opts));
     super(origin, {
       ...options,
@@ -580,13 +596,14 @@ class RoutingPool extends UndiciPool {
     if (typeof done !== "function") return super.destroy(error, done);
     this.#destroyReason ??= error ?? new undiciErrors.ClientDestroyedError();
     const previous = this.#cleanupFailures;
-    const failures: unknown[] = [];
+    const parentFailures = this.#pools.cleanupFailures;
+    const failures = parentFailures ?? [];
     this.#cleanupFailures = failures;
     try {
       super.destroy(this.#destroyReason, this.#releaseAfter(function (this: unknown, ...args: unknown[]) {
-        if (failures.length === 0) Reflect.apply(done, this, args);
+        if (parentFailures || failures.length === 0) Reflect.apply(done, this, args);
       }));
-      if (failures.length) throw failures[0];
+      if (!parentFailures && failures.length) throw failures[0];
     } finally {
       this.#cleanupFailures = previous;
       for (const socket of this.#connecting) socket.destroy(this.#destroyReason);
@@ -610,7 +627,7 @@ type TunnelCallback = (err: Error | null, data: Dispatcher.ConnectData) => void;
 class TunnelEndpointPool extends RoutingPool {
   readonly #owner: symbol | undefined;
 
-  public constructor(origin: string | URL, options: UndiciPool.Options, pools: Set<UndiciPool>, owner?: symbol) {
+  public constructor(origin: string | URL, options: UndiciPool.Options, pools: OwnedPools, owner?: symbol) {
     super(origin, options, pools);
     this.#owner = owner;
   }
@@ -660,11 +677,11 @@ class DispatcherDestruction {
 }
 
 class DirectAgent extends UndiciAgent {
-  readonly #pools: Set<UndiciPool>;
+  readonly #pools: OwnedPools;
   readonly #destruction = new DispatcherDestruction();
 
   public constructor(options: ProxylineUndiciOptions | undefined) {
-    const pools = new Set<UndiciPool>();
+    const pools = new OwnedPools();
     super({ ...options, factory: (origin, poolOptions) => new RoutingPool(origin, poolOptions, pools) });
     this.#pools = pools;
   }
@@ -682,21 +699,21 @@ class DirectAgent extends UndiciAgent {
     // Use Undici's own promise adapter to preserve its native fulfillment value.
     if (done === undefined) return super.destroy(error);
     if (typeof done !== "function") return super.destroy(error, done);
-    const destroying = this.#destruction.run(async () => {
+    const destroying = this.#destruction.run(() => this.#pools.retire(async () => {
       // Mark the native agent destroyed before its detached pools notify their handlers.
       const parent = new Promise<void>((resolve, reject) => {
         super.destroy(error, (cause?: Error | null) => cause ? reject(cause) : resolve());
       });
       await Promise.all([parent, ...Array.from(this.#pools, pool => pool.destroy(error))]);
       this.#pools.clear();
-    });
+    }));
     destroying.then(() => done(null, null), cause => done(cause, null));
   }
 }
 
 function createProxyClientFactory(
   Pool: typeof RoutingPool,
-  pools: Set<UndiciPool>,
+  pools: OwnedPools,
   tunnelOwner: symbol,
   defaults?: ProxylineUndiciOptions,
 ): UndiciProxyClientFactory {
@@ -721,7 +738,7 @@ function createProxyClientFactory(
 function createUndiciProxyAgent(
   proxyUrl: string,
   options: UndiciDispatcherOptions,
-  pools: Set<UndiciPool>,
+  pools: OwnedPools,
 ): UndiciProxyAgent {
   const endpoint = new URL(proxyUrl);
   const tunnelOwner = Symbol();
@@ -830,7 +847,7 @@ class RoutingDispatcher extends Dispatcher {
   public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
   readonly #directDispatcher: UndiciAgent;
   readonly #dispatcherOptions: UndiciDispatcherOptions;
-  readonly #pools = new Set<UndiciPool>();
+  readonly #pools = new OwnedPools();
   readonly #proxyDispatchers = new Map<string, UndiciProxyAgent>();
   readonly #resolver: ProxyResolver;
   #closedError: Error | undefined;
@@ -929,7 +946,7 @@ class RoutingDispatcher extends Dispatcher {
   ): Promise<void> | void {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const destroyCallback = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    const destroying = this.#destruction.run(() => this.#destroyAll(error));
+    const destroying = this.#destruction.run(() => this.#pools.retire(() => this.#destroyAll(error)));
     if (destroyCallback === undefined) {
       return destroying;
     }

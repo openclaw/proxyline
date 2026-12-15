@@ -2693,7 +2693,7 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
   await once(peer, "listening");
   const origin = `https://127.0.0.1:${(peer.address() as AddressInfo).port}`;
   try {
-    for (const routed of [true, false]) {
+    for (const [routed, graceful] of [[true, true], [true, false], [false, true], [false, false]]) {
       const handle = installGlobalProxy({ mode: "managed", proxyUrl: "http://proxy.test", bypassPolicy: () => true });
       if (!routed) handle.stop();
       const dispatcher = handle.createUndiciDispatcher();
@@ -2718,7 +2718,7 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
         const throwing = dispatcher.request({ ...options, signal }).catch((error: unknown) => error);
         const siblingSignal = new AbortController().signal;
         const sibling = dispatcher.request({ ...options, signal: siblingSignal }).catch((error: unknown) => error);
-        void dispatcher.close().catch(() => {});
+        if (graceful) void dispatcher.close().catch(() => {});
         const closed = once(socket, "close", { signal: AbortSignal.timeout(2500) });
         const [failure, requestError] = await Promise.all([
           dispatcher.destroy(reason).catch((error: unknown) => error), first, closed,
