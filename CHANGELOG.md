@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Notify remaining queued dispatcher requests when another request’s cleanup listener throws.
+
 - Keep the original shutdown reason and prevent a new TLS connection when a queued request’s cleanup callback throws.
 
 - Retire the upgraded proxy connection when dispatcher destruction interrupts the origin TLS handshake after CONNECT.

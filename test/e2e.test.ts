@@ -2678,7 +2678,9 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
         const hookError = new Error("listener cleanup failed");
         const signal = new EventEmitter();
         signal.on("removeListener", event => { if (event === "abort") throw hookError; });
-        void dispatcher.request({ ...options, signal }).catch(() => {});
+        const throwing = dispatcher.request({ ...options, signal }).catch((error: unknown) => error);
+        const siblingSignal = new AbortController().signal;
+        const sibling = dispatcher.request({ ...options, signal: siblingSignal }).catch((error: unknown) => error);
         void dispatcher.close().catch(() => {});
         const closed = once(socket, "close", { signal: AbortSignal.timeout(2500) });
         const [failure, requestError] = await Promise.all([
@@ -2687,6 +2689,9 @@ test("a throwing queued signal listener cannot retain a pending TLS socket", { t
         assert.equal(failure, hookError);
         assert.equal(attempts, 1);
         assert.equal(requestError, reason);
+        assert.equal(await throwing, reason);
+        assert.equal(getEventListeners(siblingSignal, "abort").length, 0);
+        assert.equal(await sibling, reason);
       } finally {
         dial.mock.restore();
         socket?.destroy();
