@@ -692,6 +692,26 @@ function reportDispatchError(
   throw error;
 }
 
+function dispatchToProxy(target: UndiciProxyAgent, options: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler): boolean {
+  if (handler === null || typeof handler !== "object") return target.dispatch(options, handler);
+  // ProxyAgent prepares headers and copies the options before its inner agent sees the handler.
+  // Once the handler is consulted, that agent owns error delivery, including callback exceptions.
+  let delegated = false;
+  const downstream = new Proxy<Dispatcher.DispatchHandler>(Object.create(handler), {
+    get(_target, key) {
+      delegated = true;
+      const value = Reflect.get(handler, key);
+      return typeof value === "function" ? Function.prototype.bind.call(value, handler) : value;
+    },
+  });
+  try {
+    return target.dispatch(options, downstream);
+  } catch (error) {
+    if (delegated) throw error;
+    return reportDispatchError(handler, error);
+  }
+}
+
 class RoutingDispatcher extends Dispatcher {
   public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
   readonly #directDispatcher: UndiciAgent;
@@ -718,7 +738,7 @@ class RoutingDispatcher extends Dispatcher {
     handler: Dispatcher.DispatchHandler,
   ): boolean {
     if (this.#closedError !== undefined) return reportDispatchError(handler, this.#closedError);
-    let target: Dispatcher;
+    let proxy: UndiciProxyAgent | undefined;
     let outgoing: Dispatcher.DispatchOptions;
     try {
       outgoing = normalizeUndiciDispatchOptions(options);
@@ -726,12 +746,14 @@ class RoutingDispatcher extends Dispatcher {
       const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici", outgoing.path);
       // A bypass callback may synchronously close the dispatcher.
       if (this.#closedError !== undefined) throw this.#closedError;
-      target = proxyUrl === "" ? this.#directDispatcher : this.#proxyDispatcher(proxyUrl);
-      if (proxyUrl !== "" && url?.startsWith("http:")) outgoing = httpForwardOptions(outgoing);
+      if (proxyUrl !== "") {
+        proxy = this.#proxyDispatcher(proxyUrl);
+        if (url?.startsWith("http:")) outgoing = httpForwardOptions(outgoing);
+      }
     } catch (error) {
       return reportDispatchError(handler, error);
     }
-    return target.dispatch(outgoing, handler);
+    return proxy === undefined ? this.#directDispatcher.dispatch(outgoing, handler) : dispatchToProxy(proxy, outgoing, handler);
   }
 
   public override close(callback: () => void): void;

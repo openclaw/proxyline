@@ -4,8 +4,9 @@ import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { Readable } from "node:stream";
 import test from "node:test";
-import { getGlobalDispatcher, type Dispatcher } from "undici";
+import { getGlobalDispatcher, ProxyAgent, type Dispatcher } from "undici";
 import {
   createAmbientNodeProxyAgent,
   hasAmbientNodeProxyConfigured,
@@ -963,6 +964,58 @@ test("Undici preparation failures release the request signal and notify the hand
       onResponseError() { calls++; throw callbackError; },
     }), error => error === callbackError);
     assert.equal(calls, 3);
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+  }
+});
+
+test("proxy preparation failures settle uploads and leave downstream handler failures alone", async () => {
+  const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+  const dispatcher = handle.createUndiciDispatcher();
+  const failure = new Error("header fixture");
+  try {
+    for (const origin of ["http://origin.test", "https://origin.test"]) {
+      const signal = new AbortController().signal;
+      const body = new Readable({ read() {} });
+      const uploadError = new Promise(resolve => body.once("error", resolve));
+      const options = { origin, method: "POST", path: "/", body, signal, get headers(): never { throw failure; } } as const;
+      await assert.rejects(dispatcher.request(options), error => error === failure);
+      assert.equal(getEventListeners(signal, "abort").length, 0);
+      assert.equal(await uploadError, failure);
+      assert.equal(body.destroyed, true);
+      let calls = 0;
+      const handler = Object.freeze({
+        onResponseError(controller: unknown, error: unknown) {
+          assert.equal(this, handler);
+          assert.equal(controller, null);
+          assert.equal(error, failure);
+          calls++;
+        },
+      });
+      assert.equal(dispatcher.dispatch(options, handler), false);
+      assert.equal(calls, 1);
+    }
+    const own = ProxyAgent.prototype.dispatch;
+    const after = new Error("downstream fixture");
+    let calls = 0;
+    const handler = Object.freeze({
+      onResponseError(_controller: unknown, error: Error) {
+        assert.equal(this, handler);
+        assert.equal(error, failure);
+        calls++;
+      },
+    });
+    try {
+      ProxyAgent.prototype.dispatch = function (_opts, downstream) {
+        Reflect.apply(downstream.onResponseError!, downstream, [null, failure]);
+        throw after;
+      };
+      assert.throws(() => dispatcher.dispatch(dispatchOptions, handler), error => error === after);
+      assert.equal(calls, 1);
+    } finally {
+      ProxyAgent.prototype.dispatch = own;
+    }
   } finally {
     await dispatcher.destroy();
     handle.stop();
