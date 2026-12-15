@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Release tracked Undici pools when callers destroy them directly, and preserve native shutdown completion values.
+
 - Allow a direct Undici helper to abort a held request when destruction escalates a graceful close.
 
 - Keep the first dispatcher destruction reason and promise when a request error handler reenters shutdown.

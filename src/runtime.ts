@@ -490,11 +490,31 @@ class RoutingPool extends UndiciPool {
   public override close(): Promise<void>;
   public override close(callback: () => void): void;
   public override close(callback?: () => void): Promise<void> | void {
-    const closing = new Promise<void>((resolve, reject) => {
-      super.close((error?: Error | null) => error ? reject(error) : resolve());
-    }).finally(() => this.#pools.delete(this));
-    if (callback === undefined) return closing;
-    closing.then(callback, callback);
+    if (callback === undefined) return super.close();
+    return super.close(this.#releaseAfter(callback));
+  }
+
+  public override destroy(): Promise<void>;
+  public override destroy(error: Error | null): Promise<void>;
+  public override destroy(callback: () => void): void;
+  public override destroy(error: Error | null, callback: () => void): void;
+  public override destroy(
+    errorOrCallback?: Error | null | (() => void),
+    callback?: () => void,
+  ): Promise<void> | void {
+    const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
+    const done = typeof errorOrCallback === "function" ? errorOrCallback : callback;
+    if (done === undefined) return super.destroy(error);
+    return super.destroy(error, this.#releaseAfter(done));
+  }
+
+  #releaseAfter(callback: () => void): () => void {
+    if (typeof callback !== "function") return callback;
+    const pool = this;
+    return function (this: unknown, ...args: unknown[]) {
+      pool.#pools.delete(pool);
+      Reflect.apply(callback, this, args);
+    };
   }
 }
 
@@ -532,7 +552,9 @@ class DirectAgent extends UndiciAgent {
   ): Promise<void> | void {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const done = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    if (done !== undefined && typeof done !== "function") return super.destroy(error, done);
+    // Use Undici's own promise adapter to preserve its native fulfillment value.
+    if (done === undefined) return super.destroy(error);
+    if (typeof done !== "function") return super.destroy(error, done);
     const destroying = this.#destruction.run(async () => {
       // Mark the native agent destroyed before its detached pools notify their handlers.
       const parent = new Promise<void>((resolve, reject) => {
@@ -541,7 +563,6 @@ class DirectAgent extends UndiciAgent {
       await Promise.all([parent, ...Array.from(this.#pools, pool => pool.destroy(error))]);
       this.#pools.clear();
     });
-    if (done === undefined) return destroying.then(() => undefined);
     destroying.then(() => done(null, null), cause => done(cause, null));
   }
 }

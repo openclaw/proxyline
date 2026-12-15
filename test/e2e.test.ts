@@ -8,7 +8,7 @@ import { Duplex } from "node:stream";
 import tls from "node:tls";
 import { URL } from "node:url";
 import test from "node:test";
-import { Agent as UndiciAgent, Dispatcher, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { Agent as UndiciAgent, Dispatcher, Pool as UndiciPool, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import WebSocket from "ws";
 import { createWebSocketServer } from "./support/ws-server.js";
 import {
@@ -2545,6 +2545,40 @@ test("dispatcher destruction preserves the caller's error for active proxy reque
     handle.stop();
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => peer.close(() => resolve()));
+  }
+});
+
+test("destroying a direct helper leaves caller-retired pools alone", { timeout: 8000 }, async t => {
+  const server = http.createServer((_req, res) => res.end("ok"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const handle = withProxyEnv({}, () => installGlobalProxy({ mode: "ambient" }));
+  const agent = handle.createUndiciDispatcher();
+  try {
+    const connection = once(agent, "connect", { signal: AbortSignal.timeout(3000) });
+    const response = await agent.request({ origin, path: "/", method: "GET" });
+    assert.equal(await response.body.text(), "ok");
+    const [, targets] = await connection;
+    const pool = (targets as Dispatcher[]).find(target => target instanceof UndiciPool);
+    assert.ok(pool);
+    const disconnected = once(agent, "disconnect", { signal: AbortSignal.timeout(3000) });
+    assert.equal(await pool.destroy(), null);
+    await disconnected;
+    const retired = t.mock.method(pool, "destroy");
+    const first = agent.destroy();
+    const repeated = agent.destroy();
+    assert.notEqual(first, repeated);
+    assert.equal(retired.mock.callCount(), 0);
+    assert.deepEqual(await Promise.all([first, repeated]), [null, null]);
+    const closed = handle.createUndiciDispatcher();
+    await closed.close();
+    assert.equal(await closed.destroy(), null);
+  } finally {
+    await agent.destroy();
+    handle.stop();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 
