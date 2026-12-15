@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read routing and observer options before replacing a live installation, and keep their values stable for the handle lifetime.
+
 - Validate same-page anchor links when building the documentation site.
 
 - Validate documentation permalinks before writing pages and detect equivalent output paths.

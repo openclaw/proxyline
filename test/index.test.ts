@@ -942,3 +942,28 @@ test("CONNECT response reader preserves exact header limits and delimiter splits
   assert.equal(reader.read(head.subarray(0, -1)), undefined);
   assert.throws(() => reader.read(Buffer.from("x")), /exceeded/);
 });
+
+test("unreadable replacement callbacks preserve the existing installation", () => {
+  const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const h = installGlobalProxy(config);
+  try {
+    for (const key of ["onEvent", "bypassPolicy"]) {
+      const options = Object.defineProperty({ ...config, ifActive: "replace" as const }, key, {
+        get() { throw new Error("unreadable callback"); },
+      });
+      assert.throws(() => installGlobalProxy(options), /unreadable callback/);
+      assert.equal(installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), h);
+    }
+  } finally { h.stop(); }
+});
+
+test("installation reads routing and observer callbacks once", () => {
+  let reads = 0;
+  const h = installGlobalProxy({
+    mode: "managed", proxyUrl: "http://proxy.test",
+    get bypassPolicy() { reads++; return () => false; },
+    get onEvent() { reads++; return () => {}; },
+  });
+  try { h.explain("https://origin.test"); } finally { h.stop(); }
+  assert.equal(reads, 2);
+});

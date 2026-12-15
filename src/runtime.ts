@@ -784,9 +784,10 @@ function stopRuntime(runtime: RuntimeInstall): void {
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   const state = runtimeState();
-  const proxyUrl = options.mode === "managed" ? normalizeProxyUrl(options.proxyUrl) : undefined;
+  const mode = options.mode;
+  const proxyUrl = mode === "managed" ? normalizeProxyUrl(options.proxyUrl) : undefined;
   const ambientEnv = proxyUrl === undefined ? readProxyEnv() : undefined;
-  if (options.mode === "managed" && proxyUrl === undefined) {
+  if (mode === "managed" && proxyUrl === undefined) {
     throw new ProxylineError(
       "MANAGED_PROXY_URL_REQUIRED",
       "Proxyline managed mode requires an explicit proxyUrl.",
@@ -801,7 +802,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       activePolicy === "reuse-compatible" &&
       !state.runtime.restorePending &&
       state.handle !== undefined &&
-      state.runtime.mode === options.mode &&
+      state.runtime.mode === mode &&
       state.runtime.proxyUrl === proxyUrl?.href &&
       proxyEnvSnapshotKey(state.runtime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
       state.runtime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
@@ -814,24 +815,25 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
   const proxyCa = resolveProxyTlsCa(options.proxyTls);
   const undici = snapshotUndiciOptions(options.undici);
+  const { bypassPolicy, onEvent } = options;
   if (activePolicy === "replace") state.handle?.stop();
 
   let stopped = false;
   const dynamicBypasses = createDynamicBypassRegistry();
   const resolver =
     proxyUrl !== undefined
-      ? createManagedProxyResolver(proxyUrl, options.bypassPolicy, dynamicBypasses)
+      ? createManagedProxyResolver(proxyUrl, bypassPolicy, dynamicBypasses)
       : createAmbientProxyResolver(ambientEnv ?? EMPTY_PROXY_ENV);
   const redactedProxyUrl = resolver.describeProxy();
   const hasActiveProxy = resolver.active;
   const runtime = hasActiveProxy
     ? installRuntime(
         resolver,
-        options.mode,
+        mode,
         proxyCa,
         {
           ambientEnv,
-          bypassPolicy: options.bypassPolicy,
+          bypassPolicy,
           proxyUrl,
           undici,
         },
@@ -839,7 +841,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     : undefined;
 
   const handle: ProxylineHandle = {
-    mode: options.mode,
+    mode,
     active: hasActiveProxy,
     ...(redactedProxyUrl ? { proxyUrl: redactedProxyUrl } : {}),
     createNodeAgent: () => {
@@ -868,7 +870,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
               url: formatUrl(url),
             }
           : resolver.explain(url, explainOptions?.surface ?? "unknown");
-      emit(options.onEvent, { type: "decision", decision });
+      emit(onEvent, { type: "decision", decision });
       return decision;
     },
     registerBypass: (registration) => {
@@ -888,7 +890,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
         stopped = false;
         throw error;
       }
-      emit(options.onEvent, { type: "runtime.stopped", mode: options.mode });
+      emit(onEvent, { type: "runtime.stopped", mode });
     },
     withBypass: (registration, run) => {
       if (stopped || proxyUrl === undefined) {
@@ -899,9 +901,9 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   };
 
   if (hasActiveProxy) state.handle = handle;
-  emit(options.onEvent, {
+  emit(onEvent, {
     type: "runtime.installed",
-    mode: options.mode,
+    mode,
     active: hasActiveProxy,
     ...(redactedProxyUrl ? { proxyUrl: redactedProxyUrl } : {}),
   });
