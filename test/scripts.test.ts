@@ -5,12 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function createDocsFixture(): string {
+function createDocsFixture(t: TestContext): string {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "proxyline-docs-"));
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
   fs.cpSync(path.join(repoRoot, "scripts"), path.join(fixture, "scripts"), { recursive: true });
   fs.mkdirSync(path.join(fixture, "docs"));
   return fixture;
@@ -23,8 +24,8 @@ function runDocsBuild(cwd: string): SpawnSyncReturns<string> {
   });
 }
 
-test("docs builder preserves query ampersands in markdown link hrefs", () => {
-  const fixture = createDocsFixture();
+test("docs builder preserves query ampersands in markdown link hrefs", (t) => {
+  const fixture = createDocsFixture(t);
   fs.writeFileSync(
     path.join(fixture, "docs", "README.md"),
     [
@@ -58,8 +59,8 @@ test("docs builder preserves query ampersands in markdown link hrefs", () => {
   assert.doesNotMatch(html, /@@CODE/);
 });
 
-test("docs builder rejects duplicate output paths", () => {
-  const fixture = createDocsFixture();
+test("docs builder rejects duplicate output paths", (t) => {
+  const fixture = createDocsFixture(t);
   fs.writeFileSync(
     path.join(fixture, "docs", "README.md"),
     "---\ntitle: Home\npermalink: /\n---\n\n# Home\n",
@@ -75,8 +76,8 @@ test("docs builder rejects duplicate output paths", () => {
   assert.match(result.stderr, /Duplicate docs output path "index\.html"/);
 });
 
-test("docs builder removes generated heading markup without reviving tags", () => {
-  const fixture = createDocsFixture();
+test("docs builder removes generated heading markup without reviving tags", (t) => {
+  const fixture = createDocsFixture(t);
   fs.writeFileSync(
     path.join(fixture, "docs", "README.md"),
     [
