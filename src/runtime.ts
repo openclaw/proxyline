@@ -420,10 +420,12 @@ function snapshotUndiciOptions(
 ): ProxylineUndiciOptions {
   const bodyTimeout = finiteNonNegativeInteger(options?.bodyTimeout);
   const headersTimeout = finiteNonNegativeInteger(options?.headersTimeout);
-  const attemptTimeout = finitePositiveInteger(options?.connect?.autoSelectFamilyAttemptTimeout);
-  const autoSelectFamily = options?.connect?.autoSelectFamily;
+  const connect = options?.connect;
+  const attemptTimeout = finitePositiveInteger(connect?.autoSelectFamilyAttemptTimeout);
+  const autoSelectFamily = connect?.autoSelectFamily;
+  const allowH2 = options?.allowH2;
   return {
-    ...(options?.allowH2 !== undefined ? { allowH2: options.allowH2 } : {}),
+    ...(allowH2 !== undefined ? { allowH2 } : {}),
     ...(bodyTimeout !== undefined ? { bodyTimeout } : {}),
     ...(headersTimeout !== undefined ? { headersTimeout } : {}),
     ...(autoSelectFamily !== undefined || attemptTimeout !== undefined

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Snapshot Undici protocol and connection options consistently for installation and compatible reuse.
+
 - Read each proxy TLS trust option once when selecting an inline CA or CA file.
 
 - Reject compatible reuse when the installation stops or changes during its compatibility check.

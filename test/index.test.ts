@@ -974,6 +974,27 @@ test("unreadable replacement callbacks preserve the existing installation", () =
   } finally { h.stop(); }
 });
 
+test("compatible reuse sees the original Undici transport option values", () => {
+  const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  let connectReads = 0, h2Reads = 0;
+  const handle = installProxyline({
+    ...config,
+    undici: {
+      get connect() {
+        return { autoSelectFamily: ++connectReads === 1, autoSelectFamilyAttemptTimeout: 250 };
+      },
+      get allowH2() { return ++h2Reads === 1; },
+    },
+  });
+  try {
+    assert.equal(installProxyline({
+      ...config, ifActive: "reuse-compatible",
+      undici: { connect: { autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250 }, allowH2: true },
+    }), handle);
+    assert.deepEqual([connectReads, h2Reads], [1, 1]);
+  } finally { handle.stop(); }
+});
+
 test("proxy trust is read once from the selected source", () => {
   let reads = 0;
   assert.equal(resolveProxyTlsCa({
