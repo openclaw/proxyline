@@ -178,11 +178,11 @@ function stripStrayDirectives(body) {
 }
 
 function normalizePermalink(value) {
-  let v = value.trim();
-  if (!v) return "/";
-  if (!v.startsWith("/")) v = `/${v}`;
-  if (v.length > 1 && v.endsWith("/")) v = v.slice(0, -1);
-  return v;
+  const segments = value.trim().split("/");
+  if (value.includes("\\") || segments.some(segment => segment === "..")) {
+    throw new Error(`Invalid docs permalink: ${value}`);
+  }
+  return "/" + segments.filter(segment => segment !== "" && segment !== ".").join("/");
 }
 
 function allMarkdown(dir) {

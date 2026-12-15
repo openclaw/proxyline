@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Validate documentation permalinks before writing pages and detect equivalent output paths.
+
 - Honor docs frontmatter and permalinks with Windows line endings.
 
 - Keep standalone ambient agents available for other destinations when NO_PROXY exempts a particular hostname.

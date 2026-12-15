@@ -114,6 +114,21 @@ test("docs builder removes generated heading markup without reviving tags", (t) 
   assert.doesNotMatch(html, /<script>ipt/);
 });
 
+test("docs permalinks cannot escape or alias another output", (t) => {
+  const fixture = createDocsFixture(t);
+  const page = path.join(fixture, "docs", "README.md");
+  for (const permalink of ["/../../outside", "/..\\outside"]) {
+    fs.writeFileSync(page, `---\npermalink: ${permalink}\n---\n# Home\n`);
+    const result = runDocsBuild(fixture);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid docs permalink/);
+    assert.equal(fs.existsSync(path.join(fixture, "outside", "index.html")), false);
+  }
+  fs.writeFileSync(page, "---\npermalink: /guide/./api/\n---\n# Home\n");
+  fs.writeFileSync(path.join(fixture, "docs", "other.md"), "---\npermalink: /guide//api\n---\n# Other\n");
+  assert.match(runDocsBuild(fixture).stderr, /Duplicate docs output path/);
+});
+
 test("CRLF frontmatter selects the same permalink as LF", (t) => {
   const fixture = createDocsFixture(t);
   fs.writeFileSync(path.join(fixture, "docs", "README.md"), "# Home\n");
