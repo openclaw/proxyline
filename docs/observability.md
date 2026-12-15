@@ -14,7 +14,7 @@ const proxy = installGlobalProxy({
 });
 ```
 
-Proxyline calls the observer synchronously. It ignores exceptions from the callback and handles rejections from returned promises.
+Proxyline calls the observer synchronously and isolates exceptions it throws. When the observer returns a native promise that permits chaining, Proxyline attaches a rejection handler once for that promise.
 
 Event types:
 

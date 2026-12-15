@@ -513,6 +513,52 @@ test("rejected observer promises preserve synchronous lifecycle delivery", async
   assert.equal(thenReads, 0);
 });
 
+test("observing one promise across events leaves its fulfillment value untouched", async () => {
+  let attachments = 0;
+  class ObserverPromise<T> extends Promise<T> {
+    static override get [Symbol.species](): PromiseConstructor {
+      attachments++;
+      return Promise;
+    }
+  }
+  let thenReads = 0;
+  const value = { get then(): undefined { thenReads++; return undefined; } };
+  let fulfill!: (outcome: typeof value) => void;
+  const completion = new ObserverPromise<typeof value>(resolve => { fulfill = resolve; });
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: () => completion,
+  });
+  try {
+    for (let i = 0; i < 4; i++) handle.explain("http://example.org/");
+  } finally {
+    handle.stop();
+    fulfill(value);
+  }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(attachments, 1);
+  assert.equal(thenReads, 1);
+});
+
+test("an observer promise that rejects chaining leaves the handle stoppable", () => {
+  let attempts = 0;
+  class NonChainable<T> extends Promise<T> {
+    static override get [Symbol.species](): PromiseConstructor {
+      attempts++;
+      throw new Error("promise does not support chaining");
+    }
+  }
+  const completion = NonChainable.resolve();
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: () => completion,
+  });
+  handle.stop();
+  assert.equal(attempts, 1);
+});
+
 test("ambient mode rejects compatible reuse when env snapshot changes", () => {
   withProxyEnv({ HTTP_PROXY: "http://old-proxy.example:8080" }, () => {
     const proxy = installGlobalProxy({ mode: "ambient" });

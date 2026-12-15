@@ -265,12 +265,16 @@ function normalizeProxyUrl(value: string | URL | undefined): URL | undefined {
   return url;
 }
 
+const observedEventPromises = new WeakSet<Promise<unknown>>();
+const ignoreObserverOutcome = () => undefined;
+
 function emit(onEvent: ProxylineOptions["onEvent"], event: ProxylineEvent): void {
   try {
     const completion: unknown = onEvent?.(event);
-    if (isPromise(completion)) {
-      // Observe native promises without invoking a caller's custom then or catch method.
-      void Promise.prototype.then.call(completion, undefined, () => {});
+    if (isPromise(completion) && !observedEventPromises.has(completion)) {
+      observedEventPromises.add(completion);
+      // Discard either outcome so a fulfilled value is never assimilated again.
+      void Promise.prototype.then.call(completion, ignoreObserverOutcome, ignoreObserverOutcome);
     }
   } catch {
     // Observer failures must not fail install or leave patched globals unstoppable.
