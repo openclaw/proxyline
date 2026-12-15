@@ -790,32 +790,24 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
 
   const activePolicy = options.ifActive ?? "error";
-  if (activeRuntime !== undefined && activePolicy === "error") {
-    throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
-  }
-  const proxyCa = resolveProxyTlsCa(options.proxyTls);
-  const undici = snapshotUndiciOptions(options.undici);
-  if (activeRuntime !== undefined) {
-    if (activePolicy === "replace") {
-      activeHandle?.stop();
-    } else if (
+  if (activeRuntime !== undefined && activePolicy !== "replace") {
+    if (
       activePolicy === "reuse-compatible" &&
       activeHandle !== undefined &&
       activeRuntime.mode === options.mode &&
       activeRuntime.proxyUrl === proxyUrl?.href &&
       proxyEnvSnapshotKey(activeRuntime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
-      activeRuntime.proxyCa === proxyCa &&
+      activeRuntime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
       activeRuntime.bypassPolicy === options.bypassPolicy &&
-      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(undici)
+      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici))
     ) {
       return activeHandle;
-    } else {
-      throw new ProxylineError(
-        "RUNTIME_ALREADY_ACTIVE",
-        "Proxyline already has an active runtime.",
-      );
     }
+    throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
+  const proxyCa = resolveProxyTlsCa(options.proxyTls);
+  const undici = snapshotUndiciOptions(options.undici);
+  if (activePolicy === "replace") activeHandle?.stop();
 
   let stopped = false;
   const dynamicBypasses = createDynamicBypassRegistry();

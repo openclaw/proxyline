@@ -367,6 +367,8 @@ test("an unreadable replacement CA leaves the active handle installed", () => {
   try {
     assert.throws(() => installGlobalProxy({ ...config, ifActive: "replace",
       proxyTls: { caFile: "missing-proxyline-test-ca.pem" } }), { code: "ENOENT" });
+    assert.throws(() => installGlobalProxy({ ...config, proxyUrl: "http://other.test", ifActive: "reuse-compatible",
+      proxyTls: { caFile: "missing-proxyline-test-ca.pem" } }), { code: "RUNTIME_ALREADY_ACTIVE" });
     assert.equal(http.request, installedRequest);
     assert.equal(installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), handle);
   } finally {
