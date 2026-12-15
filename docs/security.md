@@ -61,7 +61,7 @@ This is deliberate: two competing proxy patches would race on `http.request` and
 ## Credential handling
 
 - Userinfo in proxy URLs becomes a `Proxy-Authorization: Basic` header on every CONNECT / absolute-form request.
-- Userinfo, search, and fragment are stripped from any URL Proxyline reports back to the caller (`handle.proxyUrl`, `decision.proxyUrl`, `runtime.installed`).
+- Proxyline strips userinfo, search and fragment from reported proxy URLs (`handle.proxyUrl`, `decision.proxyUrl`, `runtime.installed`). The destination in `decision.url` retains those fields.
 - `redactProxyUrl` is exported so callers can apply the same rule to URLs they log themselves.
 
 ## Threat model summary

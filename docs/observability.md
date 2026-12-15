@@ -10,7 +10,7 @@ Subscribe at install time:
 const proxy = installGlobalProxy({
   mode: "managed",
   proxyUrl: "https://user:secret@proxy.corp.example:8443",
-  onEvent: (event) => log(event),
+  onEvent: (event) => log({ type: event.type }),
 });
 ```
 
@@ -52,7 +52,7 @@ redactProxyUrl("https://user:secret@proxy.example:8443/path?token=abc#fragment")
 // → "https://proxy.example:8443/path"
 ```
 
-Use it on URLs you log yourself to keep credentials out of operational data.
+`decision.url` contains the full destination URL. Its userinfo, path, query and fragment can contain sensitive data. Log `new URL(decision.url).origin` when the destination origin is sufficient.
 
 ## Logging recipes
 
@@ -65,7 +65,7 @@ const proxy = installGlobalProxy({
   onEvent: (event) => {
     if (event.type === "decision") {
       logger.info({
-        url: event.decision.url,
+        origin: new URL(event.decision.url).origin,
         proxyUrl: event.decision.proxyUrl,
         kind: event.decision.kind,
         reason: event.decision.reason,
