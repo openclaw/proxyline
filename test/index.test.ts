@@ -944,6 +944,49 @@ test("partial installation rolls back a read-only global and permits a retry", (
   assert.equal(http.request, original);
 });
 
+test("failed installation retries pending agent destruction before installing again", () => {
+  const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const original = Object.getOwnPropertyDescriptor(http, "request")!;
+  let current: typeof http.request = http.request;
+  let captured = false;
+  let blocked = true;
+  let calls = 0;
+  const cleanupFailure = new Error("owned agent cleanup failed");
+  try {
+    Object.defineProperty(http, "request", {
+      configurable: true,
+      enumerable: original.enumerable ?? false,
+      get: () => current,
+      set(value: typeof http.request) {
+        current = value;
+        if (captured || value === original.value) return;
+        captured = true;
+        const agent = http.globalAgent;
+        const destroy = agent.destroy.bind(agent);
+        agent.destroy = () => {
+          calls++;
+          if (calls === 1) assert.throws(() => installProxyline(options), { code: "RUNTIME_ALREADY_ACTIVE" });
+          if (blocked) throw cleanupFailure;
+          destroy();
+        };
+        throw new Error("host setter failed after patching");
+      },
+    });
+    assert.throws(() => installProxyline(options), error => error === cleanupFailure);
+    assert.equal(http.request, original.value);
+    assert.throws(() => installProxyline(options), error => error === cleanupFailure);
+    assert.equal(calls, 2);
+    blocked = false;
+    installProxyline(options).stop();
+    assert.equal(calls, 3);
+  } finally {
+    const retry = blocked && captured;
+    blocked = false;
+    Object.defineProperty(http, "request", original);
+    if (retry) installProxyline({ ...options, ifActive: "replace" }).stop();
+  }
+});
+
 test("stop retries a locked method before yielding ownership", () => {
   const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
   const descriptor = Object.getOwnPropertyDescriptor(http, "request")!;
