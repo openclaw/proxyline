@@ -1319,6 +1319,61 @@ test("partial installation rolls back a read-only global and permits a retry", (
   assert.equal(http.request, original);
 });
 
+test("stop restores missing and inherited Fetch globals", () => {
+  const formData = Object.getOwnPropertyDescriptor(globalThis, "FormData")!;
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const originalPrototype = Object.getPrototypeOf(globalThis);
+  const inherited = Object.create(originalPrototype);
+  inherited.Headers = globalThis.Headers;
+  const replacement = class {};
+  try {
+    Object.setPrototypeOf(globalThis, inherited);
+    assert(Reflect.deleteProperty(globalThis, "FormData"));
+    assert(Reflect.deleteProperty(globalThis, "Headers"));
+    const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+    try {
+      assert(Object.hasOwn(globalThis, "FormData"));
+      assert(Object.hasOwn(globalThis, "Headers"));
+      inherited.Headers = replacement;
+    } finally {
+      handle.stop();
+    }
+    assert.equal(Object.hasOwn(globalThis, "FormData"), false);
+    assert.equal(Object.hasOwn(globalThis, "Headers"), false);
+    assert.equal(globalThis.Headers, replacement);
+  } finally {
+    Object.setPrototypeOf(globalThis, originalPrototype);
+    Object.defineProperty(globalThis, "Headers", headers);
+    Object.defineProperty(globalThis, "FormData", formData);
+  }
+});
+
+test("failed installation removes a shadow created by an inherited setter", () => {
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const previous = globalThis.Headers;
+  const originalPrototype = Object.getPrototypeOf(globalThis);
+  const failure = new Error("setter failed after assignment");
+  const inherited = Object.create(originalPrototype, {
+    Headers: {
+      get: () => previous,
+      set(value: typeof Headers) {
+        Object.defineProperty(globalThis, "Headers", { configurable: true, writable: true, value });
+        throw failure;
+      },
+    },
+  });
+  try {
+    Object.setPrototypeOf(globalThis, inherited);
+    assert(Reflect.deleteProperty(globalThis, "Headers"));
+    assert.throws(() => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" }), error => error === failure);
+    assert.equal(Object.hasOwn(globalThis, "Headers"), false);
+    assert.equal(globalThis.Headers, previous);
+  } finally {
+    Object.setPrototypeOf(globalThis, originalPrototype);
+    Object.defineProperty(globalThis, "Headers", headers);
+  }
+});
+
 test("failed installation retries pending agent destruction before installing again", () => {
   const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
   const original = Object.getOwnPropertyDescriptor(http, "request")!;

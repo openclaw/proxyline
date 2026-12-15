@@ -1015,12 +1015,22 @@ function resolveUndiciDispatchUrl(options: Dispatcher.DispatchOptions): string |
 function patchProperty<T extends object, K extends keyof T>(
   runtime: RuntimeInstall, object: T, key: K, installed: T[K],
 ): void {
+  const hadOwn = Object.hasOwn(object, key);
   const previous = object[key];
   if (previous === installed) return;
+  let addedOwn = false;
   runtime.restore.push(() => {
-    if (object[key] === installed) object[key] = previous;
+    if (addedOwn && !Object.hasOwn(object, key)) return;
+    if (object[key] !== installed) return;
+    if (addedOwn) delete object[key];
+    else object[key] = previous;
   });
-  object[key] = installed;
+  try {
+    object[key] = installed;
+  } finally {
+    // An inherited setter can accept the write without creating an own property.
+    addedOwn = !hadOwn && Object.hasOwn(object, key);
+  }
 }
 
 function installRuntime(

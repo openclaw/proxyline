@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore missing or inherited Fetch globals when stopping a proxy installation.
+
 - Handle rejected promises from event observers during installation, routing decisions, and shutdown.
 
 - Close requests retired during proxy child selection or forward-header preparation before handing them to the native Node agent.
