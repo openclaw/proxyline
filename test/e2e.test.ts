@@ -2589,8 +2589,9 @@ test("dispatcher destruction closes a pending TLS handshake", { timeout: 15000 }
   }
 });
 
-test("dispatcher destruction closes a pending origin TLS handshake after CONNECT", { timeout: 15000 }, async () => {
+test("dispatcher destruction closes a pending origin TLS handshake after CONNECT", { timeout: 15000 }, async t => {
   const cert = await createProxyTestCertificate({ ipAddresses: ["127.0.0.1"] });
+  t.after(cert.cleanup);
   for (const protocol of ["http", "h2"]) {
     const streams = new Set<Duplex>();
     const sessions = new Set<http2.ServerHttp2Session>();
