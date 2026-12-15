@@ -94,5 +94,5 @@ export type ProxyResolver = Readonly<{
   active: boolean;
   describeProxy: () => string | undefined;
   explain: (url: string | URL, surface: ProxylineSurface) => ProxylineDecision;
-  getProxyForUrl: (url: string, surface?: ProxylineSurface) => string;
+  getProxyForUrl: (url: string, surface?: ProxylineSurface, requestTarget?: string) => string;
 }>;

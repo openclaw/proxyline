@@ -2428,6 +2428,34 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
   }
 });
 
+test("a canonical bypass cannot authorize a different raw request target", async () => {
+  const lab = await startProxyLab();
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const dispatcher = handle.createUndiciDispatcher();
+  const destination = new URL(lab.targetUrl);
+  const release = handle.registerBypass({ url: lab.targetUrl + "/allowed" });
+  try {
+    for (const path of ["/allowed", "/x/../allowed", "/x/%2e%2e/allowed"]) {
+      for (const send of [
+        () => readHttpOptions({ hostname: destination.hostname, port: destination.port, path }),
+        async () => {
+          const res = await dispatcher.request({ origin: destination.origin, method: "GET", path });
+          await res.body.text();
+        },
+      ]) {
+        lab.events.length = 0;
+        await send();
+        assert.equal(lab.events.some(event => event.type === "request"), path !== "/allowed", path);
+      }
+    }
+  } finally {
+    release();
+    await dispatcher.destroy();
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("managed mode bypass policy sends matching node and undici traffic direct", async () => {
   const lab = await startProxyLab();
   const targetHost = new URL(lab.targetUrl).host;

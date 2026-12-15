@@ -368,12 +368,15 @@ function createManagedProxyResolver(
         proxyUrl: redactedProxyUrl,
       };
     },
-    getProxyForUrl: (url, surface = "unknown") => {
-      const protocol = new URL(url).protocol;
-      return isProxyableUrlProtocol(protocol) &&
-        !shouldBypassManagedProxy(bypassPolicy, bypasses, url, surface)
-        ? proxyUrl.href
-        : "";
+    getProxyForUrl: (url, surface = "unknown", requestTarget) => {
+      const destination = new URL(url);
+      if (!isProxyableUrlProtocol(destination.protocol)) return "";
+      // Low-level clients can send dot segments and other raw path spellings verbatim.
+      // A bypass for a normalized URL only authorizes that origin-form request target.
+      if (requestTarget !== undefined && requestTarget !== destination.pathname + destination.search) {
+        return proxyUrl.href;
+      }
+      return shouldBypassManagedProxy(bypassPolicy, bypasses, destination, surface) ? "" : proxyUrl.href;
     },
   };
 }
@@ -583,7 +586,7 @@ class RoutingDispatcher extends Dispatcher {
     }
     const normalizedOptions = normalizeUndiciDispatchOptions(options);
     const url = resolveUndiciDispatchUrl(normalizedOptions);
-    const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici");
+    const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici", normalizedOptions.path);
     // A bypass callback may synchronously close the dispatcher.
     if (this.#closedError !== undefined) {
       return reportClosedDispatchError(handler, this.#closedError);

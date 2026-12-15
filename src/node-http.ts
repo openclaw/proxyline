@@ -1032,7 +1032,7 @@ export function createNodeProxyAgent(
 ): ProxylineNodeProxyAgent {
   return new ProxylineNodeProxyAgent({
     defaultProtocol,
-    getProxyForUrl: resolver.getProxyForUrl,
+    getProxyForUrl: (url, surface, request) => resolver.getProxyForUrl(url, surface, request?.path),
     ...(proxyCa !== undefined ? { proxyTls: { ca: proxyCa } } : {}),
   });
 }

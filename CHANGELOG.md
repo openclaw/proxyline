@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep noncanonical raw request targets on the managed proxy when their normalized spelling matches a bypass.
+
 - Restore only globals still owned by Proxyline, including after a partial installation.
 
 - Coordinate active installs across separately loaded copies of Proxyline in the same JavaScript realm.
