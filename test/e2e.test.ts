@@ -2744,7 +2744,10 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
 
 test("a trailing slash on an Undici origin preserves the forwarded request target", async () => {
   const listen = async (name: string) => {
-    const server = http.createServer((req, res) => res.end(name + " " + req.url));
+    const server = http.createServer((req, res) => {
+      res.setHeader("x-observed-marker", req.headers["x-marker"] ?? "absent");
+      res.end(name + " " + req.url);
+    });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
@@ -2766,6 +2769,15 @@ test("a trailing slash on an Undici origin preserves the forwarded request targe
         }
       }
     }
+    let reads = 0;
+    const opts = Object.defineProperty({ origin: target.url + "/", path: "/inventory", method: "GET" as const }, "headers", {
+      enumerable: true,
+      get: () => ++reads === 1 ? undefined : { "x-marker": "later read" },
+    });
+    const observed = await dispatcher.request(opts);
+    await observed.body.text();
+    assert.equal(observed.headers["x-observed-marker"], "absent");
+    assert.equal(reads, 2);
   } finally {
     await dispatcher.destroy();
     handle.stop();

@@ -713,7 +713,8 @@ class RoutingDispatcher extends Dispatcher {
         // ProxyAgent reads headers before spreading options, then prepends origin to the wire path.
         const headers = normalizedOptions.headers;
         const forwarded = { ...normalizedOptions, origin: raw.slice(0, -1) };
-        if (headers !== undefined) forwarded.headers = headers;
+        if (headers === undefined) delete forwarded.headers;
+        else forwarded.headers = headers;
         return dispatcher.dispatch(forwarded, handler);
       }
     }
