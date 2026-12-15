@@ -2452,6 +2452,31 @@ test("low-level Undici bypass decisions include the transmitted query", async ()
   }
 });
 
+test("empty queries remain distinct in raw Node and Undici bypass targets", async () => {
+  const lab = await startProxyLab();
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const dispatcher = handle.createUndiciDispatcher();
+  const origin = new URL(lab.targetUrl);
+  const release = handle.registerBypass({ url: origin.origin + "/probe?" });
+  try {
+    for (const path of ["/probe", "/probe?"]) {
+      for (const send of [
+        () => readHttpOptions({ hostname: origin.hostname, port: origin.port, path }),
+        async () => (await dispatcher.request({ origin, method: "GET", path })).body.text(),
+      ]) {
+        lab.events.length = 0;
+        await send();
+        assert.equal(lab.events.some(event => event.type === "request"), path === "/probe");
+      }
+    }
+  } finally {
+    release();
+    await dispatcher.destroy();
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("a canonical bypass cannot authorize a different raw request target", async () => {
   const lab = await startProxyLab();
   const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });

@@ -335,6 +335,14 @@ function proxyEnvSnapshotKey(env: ProxyEnvSnapshot | undefined): string {
   return JSON.stringify(env ?? EMPTY_PROXY_ENV);
 }
 
+function originFormTarget(url: URL): string {
+  // URL.search omits a bare "?", while href retains the transmitted delimiter.
+  const href = url.href;
+  const start = href.indexOf("/", url.protocol.length + 2);
+  const fragment = href.indexOf("#", start);
+  return href.slice(start, fragment === -1 ? undefined : fragment);
+}
+
 function createManagedProxyResolver(
   proxyUrl: URL,
   bypassPolicy: ProxylineBypassPolicy | undefined,
@@ -375,7 +383,7 @@ function createManagedProxyResolver(
       if (!isProxyableUrlProtocol(destination.protocol)) return "";
       // Low-level clients can send dot segments and other raw path spellings verbatim.
       // A bypass for a normalized URL only authorizes that origin-form request target.
-      if (requestTarget !== undefined && requestTarget !== destination.pathname + destination.search) {
+      if (requestTarget !== undefined && requestTarget !== originFormTarget(destination)) {
         return proxyUrl.href;
       }
       return shouldBypassManagedProxy(bypassPolicy, bypasses, destination, surface) ? "" : proxyUrl.href;
@@ -535,7 +543,7 @@ function normalizeUndiciDispatchOptions(
   let path = options.path;
   if (options.origin !== undefined && /^https?:\/\//i.test(path)) {
     const absolute = new URL(path);
-    path = absolute.pathname + absolute.search;
+    path = originFormTarget(absolute);
   }
   const { query } = options;
   if (query == null) return path === options.path ? options : { ...options, path };
