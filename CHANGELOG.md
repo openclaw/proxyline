@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject compatible reuse throughout global restoration, including synchronous calls from host setters.
+
 - Reject malformed proxy credentials before opening a CONNECT connection so a proxy connection error cannot mask the configuration error.
 
 - Include the destination port in HTTP/2 CONNECT requests to HTTPS proxies when the destination uses its default port.

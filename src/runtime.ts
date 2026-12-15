@@ -66,7 +66,7 @@ type RuntimeInstall = {
   restorePending: boolean;
   pendingDestruction?: Set<http.Agent | Dispatcher>;
   onEvent: ProxylineOptions["onEvent"];
-  destroying?: boolean;
+  stopping?: boolean;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
   undiciOptions: ProxylineUndiciOptions | undefined;
@@ -1087,9 +1087,20 @@ function installRuntime(
 
 function stopRuntime(runtime: RuntimeInstall): void {
   const state = runtimeState();
-  if (state.runtime !== runtime || runtime.destroying) {
-    return;
+  if (state.runtime !== runtime || runtime.stopping) return;
+  // Host setters and resource destructors can call installProxyline during teardown.
+  runtime.restorePending = true;
+  runtime.stopping = true;
+  try {
+    restoreAndDestroyRuntime(runtime);
+    delete state.runtime;
+    delete state.handle;
+  } finally {
+    runtime.stopping = false;
   }
+}
+
+function restoreAndDestroyRuntime(runtime: RuntimeInstall): void {
   const errors: unknown[] = [];
   const pending = runtime.restore.splice(0).reverse();
   for (const restore of pending) {
@@ -1100,40 +1111,29 @@ function stopRuntime(runtime: RuntimeInstall): void {
       errors.push(error);
     }
   }
-  if (errors.length) {
-    runtime.restorePending = true;
-    throw new AggregateError(errors, "Failed to restore Proxyline globals.");
-  }
+  if (errors.length) throw new AggregateError(errors, "Failed to restore Proxyline globals.");
   runtime.requestOwner.closed = true;
   runtime.pendingDestruction ??= new Set<http.Agent | Dispatcher>([
     ...runtime.requestOwner.agents, runtime.installedDispatcher, runtime.nodeHttpAgent, runtime.nodeHttpsAgent,
   ]);
   // Request close listeners must not race teardown for ownership of these agents.
   runtime.requestOwner.agents.clear();
-  runtime.restorePending = true;
-  runtime.destroying = true;
-  try {
-    for (const resource of runtime.pendingDestruction) {
-      try {
-        const completion = resource.destroy();
-        if (completion !== undefined) {
-          void Promise.resolve(completion).catch(() => emit(runtime.onEvent, {
-            type: "warning", code: "RUNTIME_CLEANUP_FAILED",
-            message: "An owned runtime resource failed to finish shutting down.",
-          }));
-        }
-        runtime.pendingDestruction.delete(resource);
-      } catch (error) {
-        errors.push(error);
+  for (const resource of runtime.pendingDestruction) {
+    try {
+      const completion = resource.destroy();
+      if (completion !== undefined) {
+        void Promise.resolve(completion).catch(() => emit(runtime.onEvent, {
+          type: "warning", code: "RUNTIME_CLEANUP_FAILED",
+          message: "An owned runtime resource failed to finish shutting down.",
+        }));
       }
+      runtime.pendingDestruction.delete(resource);
+    } catch (error) {
+      errors.push(error);
     }
-  } finally {
-    runtime.destroying = false;
   }
   if (errors.length === 1) throw errors[0];
   if (errors.length > 0) throw new AggregateError(errors, "Failed to destroy Proxyline resources.");
-  delete state.runtime;
-  delete state.handle;
 }
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {

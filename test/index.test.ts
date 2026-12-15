@@ -1054,6 +1054,44 @@ test("Undici preparation failures preserve callback ownership when options canno
   }
 });
 
+test("a host setter cannot reuse the handle while stop restores globals", () => {
+  const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const descriptor = Object.getOwnPropertyDescriptor(http, "request")!;
+  const previous = http.request;
+  let current = previous;
+  let restoring = false;
+  let restores = 0;
+  let handle: ReturnType<typeof installProxyline> | undefined;
+  try {
+    Object.defineProperty(http, "request", {
+      configurable: true,
+      enumerable: descriptor.enumerable ?? false,
+      get: () => current,
+      set(value: typeof http.request) {
+        current = value;
+        if (restoring && value === previous) {
+          restores++;
+          assert.throws(() => installProxyline({ ...options, ifActive: "reuse-compatible" }), {
+            code: "RUNTIME_ALREADY_ACTIVE",
+          });
+        }
+      },
+    });
+    handle = installProxyline(options);
+    assert.equal(installProxyline({ ...options, ifActive: "reuse-compatible" }), handle);
+    restoring = true;
+    handle.stop();
+    assert.equal(restores, 1);
+    assert.equal(http.request, previous);
+    restoring = false;
+    const next = installProxyline(options);
+    try { assert.notEqual(next, handle); } finally { next.stop(); }
+  } finally {
+    restoring = false;
+    try { handle?.stop(); } finally { Object.defineProperty(http, "request", descriptor); }
+  }
+});
+
 test("failed agent cleanup keeps the handle unavailable and retries only unfinished resources", () => {
   const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
   const original = http.request;
