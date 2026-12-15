@@ -13,7 +13,7 @@ import {
   type ProxyEnvSnapshot,
 } from "./env.js";
 import { formatConnectAuthority, isSuccessfulConnectStatus, resolveProxyConnectTimeoutMs } from "./connect.js";
-import { connectToProxy, type ProxyConnectOptions } from "./proxy-socket.js";
+import { connectToProxy, discardProxySocket, type ProxyConnectOptions } from "./proxy-socket.js";
 import { ProxylineError, resolveProxyAuthorization, type ProxylineTlsOptions } from "./shared.js";
 import type { ProxylineSurface, ProxyResolver } from "./types.js";
 
@@ -528,7 +528,7 @@ class ProxylineHttpForwardAgent extends ProxylineRequestAgent {
         callback(error, socket);
       };
       const fail = (error: Error): void => {
-        socket.destroy();
+        discardProxySocket(socket);
         finish(error);
       };
       const onError = (error: Error): void => {
@@ -742,7 +742,7 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
     };
 
     const fail = (error: Error): void => {
-      proxySocket.destroy();
+      discardProxySocket(proxySocket);
       finish(error, proxySocket);
     };
 

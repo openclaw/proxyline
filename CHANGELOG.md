@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A TLS proxy that closes before its handshake completes now rejects CONNECT without raising an uncaught socket error.
+
 - Ambient Node agents read only connection controls used by the selected proxy protocol when caching a child agent.
 
 - Read proxy TLS connection controls once so certificate verification uses the selected value throughout the handshake.

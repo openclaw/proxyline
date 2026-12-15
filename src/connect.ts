@@ -1,7 +1,7 @@
 import { ConnectResponseReader } from "./connect-response.js";
 import net from "node:net";
 import tls from "node:tls";
-import { connectToProxy, type ProxyConnectOptions } from "./proxy-socket.js";
+import { connectToProxy, discardProxySocket, type ProxyConnectOptions } from "./proxy-socket.js";
 import { ProxylineError, resolveProxyAuthorization, type ProxylineTlsOptions, redactProxyUrl } from "./shared.js";
 
 export type OpenProxyConnectTunnelOptions = Readonly<{
@@ -123,7 +123,7 @@ export async function openProxyConnectTunnel(
       }
       settled = true;
       cleanup();
-      socket?.destroy();
+      if (socket !== undefined) discardProxySocket(socket);
       reject(error instanceof ProxylineError ? error : failConnect(proxy, error));
     };
 
@@ -210,7 +210,7 @@ export async function openProxyConnectTunnel(
       }
       socket = connectToProxy(proxy, proxyTls, proxyConnect);
       if (settled) {
-        socket.destroy();
+        discardProxySocket(socket);
         return;
       }
       socket.once(proxy.protocol === "https:" ? "secureConnect" : "connect", onConnected);

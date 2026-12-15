@@ -1341,6 +1341,31 @@ test("node CONNECT agent detaches its parser before destination TLS", async () =
   }
 });
 
+for (const surface of ["raw", "node-https"] as const) {
+  test(`a TLS proxy half-close during ${surface} CONNECT stays a request error`, async () => {
+    const peer = net.createServer((socket) => {
+      socket.resume();
+      socket.end();
+    });
+    peer.listen(0, "127.0.0.1");
+    await once(peer, "listening");
+    const proxyUrl = `https://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+    const agent = withProxyEnv({ HTTPS_PROXY: proxyUrl }, () => createAmbientNodeProxyAgent());
+    try {
+      assert.ok(agent);
+      const connect = surface === "raw"
+        ? openProxyConnectTunnel({ proxyUrl, targetHost: "example.test", targetPort: 443 })
+        : readHttps("https://example.test/", { agent });
+      await assert.rejects(connect);
+      // Allow the TLS socket's queued pre-handshake reset to be delivered.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } finally {
+      agent?.destroy();
+      await new Promise<void>((resolve) => peer.close(() => resolve()));
+    }
+  });
+}
+
 test("ambient Node proxy helper trusts HTTPS proxy endpoints with scoped proxy TLS", async () => {
   const lab = await startProxyLab({ secureProxy: true, secureTarget: true });
   const proxyCa = lab.proxyCa;

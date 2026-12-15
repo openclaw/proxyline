@@ -8,6 +8,13 @@ export type ProxyConnectOptions = Readonly<
   Pick<tls.ConnectionOptions, "ca" | "cert" | "key" | "passphrase" | "servername" | "rejectUnauthorized">
 >;
 
+/** A failed handshake owns the discarded socket through its last queued error.
+ * A TLS peer can send FIN before secureConnect and emit ECONNRESET after end. */
+export function discardProxySocket(socket: net.Socket): void {
+  socket.once("error", () => {});
+  socket.destroy();
+}
+
 /** Callers validate the HTTP(S) proxy URL before opening its socket. */
 export function connectToProxy(
   proxy: URL,
