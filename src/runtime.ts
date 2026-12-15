@@ -806,7 +806,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       state.runtime.proxyUrl === proxyUrl?.href &&
       proxyEnvSnapshotKey(state.runtime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
       state.runtime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
-      state.runtime.bypassPolicy === options.bypassPolicy &&
+      (mode !== "managed" || state.runtime.bypassPolicy === options.bypassPolicy) &&
       JSON.stringify(state.runtime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici))
     ) {
       return state.handle;
@@ -815,7 +815,8 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
   const proxyCa = resolveProxyTlsCa(options.proxyTls);
   const undici = snapshotUndiciOptions(options.undici);
-  const { bypassPolicy, onEvent } = options;
+  const bypassPolicy = mode === "managed" ? options.bypassPolicy : undefined;
+  const onEvent = options.onEvent;
   if (activePolicy === "replace") state.handle?.stop();
 
   let stopped = false;

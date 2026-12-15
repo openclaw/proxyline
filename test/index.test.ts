@@ -957,6 +957,23 @@ test("unreadable replacement callbacks preserve the existing installation", () =
   } finally { h.stop(); }
 });
 
+test("ambient installs ignore the managed bypass callback", () => {
+  const config = {
+    mode: "ambient" as const,
+    get bypassPolicy(): never { throw new Error("managed policy read"); },
+  };
+  for (const env of [{}, { HTTP_PROXY: "http://proxy.test" }]) {
+    withProxyEnv(env, () => {
+      const handle = installGlobalProxy(config);
+      try {
+        const reused = installGlobalProxy(Object.assign(Object.create(config), { ifActive: "reuse-compatible" }));
+        if (handle.active) assert.equal(reused, handle);
+        else reused.stop();
+      } finally { handle.stop(); }
+    });
+  }
+});
+
 test("installation reads routing and observer callbacks once", () => {
   let reads = 0;
   const h = installGlobalProxy({
