@@ -29,7 +29,6 @@ import {
   bindNodeHttpMethod,
   createDirectNodeAgent,
   createNodeProxyAgent,
-  type NodeHttpStackSnapshot,
   type ProxylineNodeProxyAgent,
 } from "./node-http.js";
 import {
@@ -58,15 +57,9 @@ type RuntimeInstall = {
   mode: ProxylineOptions["mode"];
   nodeHttpAgent: ProxylineNodeProxyAgent;
   nodeHttpsAgent: ProxylineNodeProxyAgent;
-  originalDispatcher: Dispatcher;
-  originalFetch: typeof globalThis.fetch;
-  originalFormData: typeof globalThis.FormData;
-  originalHeaders: typeof globalThis.Headers;
-  originalRequest: typeof globalThis.Request;
-  originalResponse: typeof globalThis.Response;
+  restore: Array<() => void>;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
-  snapshot: NodeHttpStackSnapshot;
   undiciOptions: ProxylineUndiciOptions | undefined;
 };
 
@@ -671,13 +664,15 @@ function resolveUndiciDispatchUrl(options: Dispatcher.DispatchOptions): string |
   }
 }
 
-function restoreNodeHttpSnapshot(snapshot: NodeHttpStackSnapshot): void {
-  http.request = snapshot.httpRequest;
-  http.get = snapshot.httpGet;
-  http.globalAgent = snapshot.httpGlobalAgent;
-  https.request = snapshot.httpsRequest;
-  https.get = snapshot.httpsGet;
-  https.globalAgent = snapshot.httpsGlobalAgent;
+function patchProperty<T extends object, K extends keyof T>(
+  runtime: RuntimeInstall, object: T, key: K, installed: T[K],
+): void {
+  const previous = object[key];
+  if (previous === installed) return;
+  runtime.restore.push(() => {
+    if (object[key] === installed) object[key] = previous;
+  });
+  object[key] = installed;
 }
 
 function installRuntime(
@@ -695,22 +690,9 @@ function installRuntime(
   if (state.runtime !== undefined) {
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
-  const snapshot: NodeHttpStackSnapshot = {
-    httpRequest: http.request,
-    httpGet: http.get,
-    httpGlobalAgent: http.globalAgent,
-    httpsRequest: https.request,
-    httpsGet: https.get,
-    httpsGlobalAgent: https.globalAgent,
-  };
   const nodeHttpAgent = createNodeProxyAgent(resolver, proxyCa, "http");
   const nodeHttpsAgent = createNodeProxyAgent(resolver, proxyCa, "https");
   const originalDispatcher = getGlobalDispatcher();
-  const originalFetch = globalThis.fetch;
-  const originalFormData = globalThis.FormData;
-  const originalHeaders = globalThis.Headers;
-  const originalRequest = globalThis.Request;
-  const originalResponse = globalThis.Response;
   const installedDispatcher = new RoutingDispatcher(resolver, {
     proxyCa,
     undici: options.undici,
@@ -722,51 +704,32 @@ function installRuntime(
     mode,
     nodeHttpAgent,
     nodeHttpsAgent,
-    originalDispatcher,
-    originalFetch,
-    originalFormData,
-    originalHeaders,
-    originalRequest,
-    originalResponse,
+    restore: [],
     proxyCa,
     proxyUrl: options.proxyUrl?.href,
-    snapshot,
     undiciOptions: options.undici,
   };
   state.runtime = runtime;
   try {
-    http.globalAgent = nodeHttpAgent;
-    https.globalAgent = nodeHttpsAgent as unknown as typeof https.globalAgent;
-    http.request = bindNodeHttpMethod(snapshot.httpRequest, () =>
-      createNodeProxyAgent(resolver, proxyCa, "http"),
-    );
-    http.get = bindNodeHttpMethod(snapshot.httpGet, () =>
-      createNodeProxyAgent(resolver, proxyCa, "http"),
-    );
-    https.request = bindNodeHttpMethod(snapshot.httpsRequest, () =>
-      createNodeProxyAgent(resolver, proxyCa, "https"),
-    );
-    https.get = bindNodeHttpMethod(snapshot.httpsGet, () =>
-      createNodeProxyAgent(resolver, proxyCa, "https"),
-    );
+    patchProperty(runtime, http, "globalAgent", nodeHttpAgent);
+    patchProperty(runtime, https, "globalAgent", nodeHttpsAgent as unknown as typeof https.globalAgent);
+    for (const method of ["request", "get"] as const) {
+      patchProperty(runtime, http, method, bindNodeHttpMethod(http[method], () =>
+        createNodeProxyAgent(resolver, proxyCa, "http")));
+      patchProperty(runtime, https, method, bindNodeHttpMethod(https[method], () =>
+        createNodeProxyAgent(resolver, proxyCa, "https")));
+    }
+    runtime.restore.push(() => {
+      if (getGlobalDispatcher() === installedDispatcher) setGlobalDispatcher(originalDispatcher);
+    });
     setGlobalDispatcher(installedDispatcher);
-    globalThis.fetch = proxylineFetch;
-    globalThis.FormData = proxylineFormData;
-    globalThis.Headers = proxylineHeaders;
-    globalThis.Request = proxylineRequest;
-    globalThis.Response = proxylineResponse;
+    patchProperty(runtime, globalThis, "fetch", proxylineFetch);
+    patchProperty(runtime, globalThis, "FormData", proxylineFormData);
+    patchProperty(runtime, globalThis, "Headers", proxylineHeaders);
+    patchProperty(runtime, globalThis, "Request", proxylineRequest);
+    patchProperty(runtime, globalThis, "Response", proxylineResponse);
   } catch (error) {
-    restoreNodeHttpSnapshot(snapshot);
-    setGlobalDispatcher(originalDispatcher);
-    globalThis.fetch = originalFetch;
-    globalThis.FormData = originalFormData;
-    globalThis.Headers = originalHeaders;
-    globalThis.Request = originalRequest;
-    globalThis.Response = originalResponse;
-    delete state.runtime;
-    void installedDispatcher.destroy();
-    nodeHttpAgent.destroy();
-    nodeHttpsAgent.destroy();
+    stopRuntime(runtime);
     throw error;
   }
   return runtime;
@@ -777,18 +740,20 @@ function stopRuntime(runtime: RuntimeInstall): void {
   if (state.runtime !== runtime) {
     return;
   }
-  restoreNodeHttpSnapshot(runtime.snapshot);
-  setGlobalDispatcher(runtime.originalDispatcher);
-  globalThis.fetch = runtime.originalFetch;
-  globalThis.FormData = runtime.originalFormData;
-  globalThis.Headers = runtime.originalHeaders;
-  globalThis.Request = runtime.originalRequest;
-  globalThis.Response = runtime.originalResponse;
+  const errors: unknown[] = [];
+  for (const restore of [...runtime.restore].reverse()) {
+    try {
+      restore();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
   void runtime.installedDispatcher.destroy();
   runtime.nodeHttpAgent.destroy();
   runtime.nodeHttpsAgent.destroy();
   delete state.runtime;
   delete state.handle;
+  if (errors.length) throw new AggregateError(errors, "Failed to restore Proxyline globals.");
 }
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {

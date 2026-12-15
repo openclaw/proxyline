@@ -872,3 +872,32 @@ test("CONNECT helper rejects unsupported proxy schemes with the documented code"
       error instanceof ProxylineError && error.code === "UNSUPPORTED_PROXY_PROTOCOL",
   );
 });
+
+test("partial installation rolls back a read-only global and permits a retry", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const original = http.request;
+  try {
+    Object.defineProperty(globalThis, "Headers", { configurable: true, value: class {}, writable: false });
+    assert.throws(() => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" }), TypeError);
+    assert.equal(http.request, original);
+  } finally {
+    Object.defineProperty(globalThis, "Headers", descriptor);
+  }
+  const next = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+  next.stop();
+  assert.equal(http.request, original);
+});
+
+test("stop preserves a newer HTTP method installed by another owner", () => {
+  const previous = http.request;
+  const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+  const external = previous.bind(http);
+  try {
+    http.request = external;
+    handle.stop();
+    assert.equal(http.request, external);
+  } finally {
+    handle.stop();
+    http.request = previous;
+  }
+});

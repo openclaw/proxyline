@@ -7,7 +7,7 @@ import { Duplex } from "node:stream";
 import tls from "node:tls";
 import { URL } from "node:url";
 import test from "node:test";
-import { Agent as UndiciAgent, Dispatcher, fetch, setGlobalDispatcher } from "undici";
+import { Agent as UndiciAgent, Dispatcher, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import WebSocket from "ws";
 import { createWebSocketServer } from "./support/ws-server.js";
 import {
@@ -2402,6 +2402,7 @@ test("managed mode routes undici fetch through the lab proxy", async () => {
 
 test("managed global fetch keeps proxy routing after global dispatcher replacement", async () => {
   const lab = await startProxyLab();
+  const originalDispatcher = getGlobalDispatcher();
   const proxy = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
   const directDispatcher = new UndiciAgent();
   try {
@@ -2419,8 +2420,10 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
       ),
     );
   } finally {
-    await directDispatcher.close();
     proxy.stop();
+    assert.equal(getGlobalDispatcher(), directDispatcher);
+    setGlobalDispatcher(originalDispatcher);
+    await directDispatcher.close();
     await lab.close();
   }
 });

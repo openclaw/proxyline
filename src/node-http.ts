@@ -86,15 +86,6 @@ export const CALLER_AGENT_TLS_OPTION_KEYS = [
   "sessionIdContext",
 ] as const;
 
-export type NodeHttpStackSnapshot = {
-  httpRequest: typeof http.request;
-  httpGet: typeof http.get;
-  httpGlobalAgent: typeof http.globalAgent;
-  httpsRequest: typeof https.request;
-  httpsGet: typeof https.get;
-  httpsGlobalAgent: typeof https.globalAgent;
-};
-
 function copyNodeHttpOptions(value: unknown): NodeHttpRequestOptions {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return {};

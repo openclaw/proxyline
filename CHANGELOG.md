@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore only globals still owned by Proxyline, including after a partial installation.
+
 - Coordinate active installs across separately loaded copies of Proxyline in the same JavaScript realm.
 
 - Compare effective Undici settings at install time so property order and subsequent option mutations cannot change reuse decisions.

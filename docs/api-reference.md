@@ -249,7 +249,7 @@ type ProxylineHandle = Readonly<{
 - `createWebSocketAgent()` — same as `createNodeAgent()` but typed for WebSocket clients.
 - `explain(url, options?)` — returns a `ProxylineDecision` and emits a `decision` event.
 - `registerBypass({ url, surface? })` — managed-mode process-wide bypass. Returns an unregister callback. When `surface` is omitted, the bypass matches any surface for that exact URL.
-- `stop()` — restores the captured Node HTTP(S) stack, undici dispatcher, and fetch globals, destroys Proxyline-owned runtime agents/dispatchers, emits `runtime.stopped`. Idempotent.
+- `stop()` — restores each captured Node HTTP(S), undici, and fetch global that still holds Proxyline’s installed value, destroys Proxyline-owned runtime agents/dispatchers, emits `runtime.stopped`. Idempotent.
 - `withBypass(registration, run)` — applies a bypass only to `run()` and async work created inside that callback.
 
 ### Dispatcher Detection
