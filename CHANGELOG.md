@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the request path when forwarding an Undici request whose origin ends in a slash.
+
 - Allow managed Fetch and Undici dispatchers to open CONNECT tunnels through HTTPS proxies that negotiate HTTP/2.
 
 - Preserve buffered Request bodies across redirects when using managed Fetch.

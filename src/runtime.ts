@@ -636,6 +636,11 @@ function createUndiciProxyAgent(
 function normalizeUndiciDispatchOptions(
   options: Dispatcher.DispatchOptions,
 ): Dispatcher.DispatchOptions {
+  const origin = options.origin?.toString();
+  if (origin !== undefined && /^https?:\/\/[^/?#]+\/$/i.test(origin)) {
+    // The HTTP proxy prepends origin to path verbatim when it sends absolute form.
+    options = { ...options, origin: origin.slice(0, -1) };
+  }
   let path = options.path;
   if (options.origin !== undefined && /^https?:\/\//i.test(path)) {
     const absolute = new URL(path);

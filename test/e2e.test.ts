@@ -2742,6 +2742,40 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
   }
 });
 
+test("a trailing slash on an Undici origin preserves the forwarded request target", async () => {
+  const listen = async (name: string) => {
+    const server = http.createServer((req, res) => res.end(name + " " + req.url));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  const proxy = await listen("proxy");
+  const target = await listen("origin");
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: proxy.url });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    for (const origin of [target.url, target.url + "/", new URL(target.url)]) {
+      for (const rawPath of ["/inventory", "//inventory"]) {
+        const path = rawPath + "?tag=a&tag=b";
+        for (const direct of [false, true]) {
+          const remove = direct ? handle.registerBypass({ url: target.url + path, surface: "undici" }) : undefined;
+          try {
+            const result = await dispatcher.request({ origin, path: rawPath, query: { tag: ["a", "b"] }, method: "GET" });
+            assert.equal(await result.body.text(), direct ? "origin " + path : "proxy " + target.url + path);
+          } finally { remove?.(); }
+        }
+      }
+    }
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+    await Promise.all([proxy, target].map(({ server }) => {
+      server.closeAllConnections();
+      return new Promise<void>(resolve => server.close(() => resolve()));
+    }));
+  }
+});
+
 test("low-level Undici bypass decisions include the transmitted query", async () => {
   const lab = await startProxyLab();
   const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
