@@ -14,6 +14,8 @@ const proxy = installGlobalProxy({
 });
 ```
 
+Proxyline calls the observer synchronously. It ignores exceptions from the callback and handles rejections from returned promises.
+
 Event types:
 
 - `runtime.installed` — fired once at install. Includes `mode`, `active`, and the redacted `proxyUrl`.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Handle rejected promises from event observers during installation, routing decisions, and shutdown.
+
 - Close requests retired during proxy child selection or forward-header preparation before handing them to the native Node agent.
 
 - Honor installation retirement during Node header preparation before calling route callbacks or assigning a request to a transport agent.

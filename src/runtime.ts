@@ -6,6 +6,7 @@ import net from "node:net";
 import { stringify as stringifyQuery } from "node:querystring";
 import type { Duplex } from "node:stream";
 import tls from "node:tls";
+import { isPromise } from "node:util/types";
 // The explicit peer entry avoids Bun's builtin while remaining statically bundleable.
 import {
   Agent as UndiciAgent,
@@ -266,7 +267,11 @@ function normalizeProxyUrl(value: string | URL | undefined): URL | undefined {
 
 function emit(onEvent: ProxylineOptions["onEvent"], event: ProxylineEvent): void {
   try {
-    onEvent?.(event);
+    const completion: unknown = onEvent?.(event);
+    if (isPromise(completion)) {
+      // Observe native promises without invoking a caller's custom then or catch method.
+      void Promise.prototype.then.call(completion, undefined, () => {});
+    }
   } catch {
     // Observer failures must not fail install or leave patched globals unstoppable.
   }

@@ -488,6 +488,31 @@ test("throwing onEvent still yields a stoppable handle and allows replace", () =
   }
 });
 
+test("rejected observer promises preserve synchronous lifecycle delivery", async () => {
+  const events: string[] = [];
+  let thenReads = 0;
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: (event) => {
+      events.push(event.type);
+      if (event.type === "runtime.installed") {
+        return Promise.resolve().then(() => { throw new Error("deferred observer failure"); });
+      }
+      if (event.type === "runtime.stopped") return Promise.reject(new Error("stop observer failed"));
+      return { get then() { thenReads++; return undefined; } };
+    },
+  });
+  try {
+    assert.equal(handle.explain("http://example.org/").kind, "proxied");
+  } finally {
+    handle.stop();
+  }
+  assert.deepEqual(events, ["runtime.installed", "decision", "runtime.stopped"]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(thenReads, 0);
+});
+
 test("ambient mode rejects compatible reuse when env snapshot changes", () => {
   withProxyEnv({ HTTP_PROXY: "http://old-proxy.example:8080" }, () => {
     const proxy = installGlobalProxy({ mode: "ambient" });
