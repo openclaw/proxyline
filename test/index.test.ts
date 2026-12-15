@@ -1167,6 +1167,11 @@ test("failed installation retries pending agent destruction before installing ag
         const destroy = agent.destroy.bind(agent);
         agent.destroy = () => {
           calls++;
+          // Other v1 package instances consult this field before retrying an unpublished handle.
+          const shared = Reflect.get(globalThis, Symbol.for("@openclaw/proxyline.runtime.v1")) as {
+            runtime: { destroying?: boolean };
+          };
+          assert.equal(shared.runtime.destroying, true);
           if (calls === 1) assert.throws(() => installProxyline(options), { code: "RUNTIME_ALREADY_ACTIVE" });
           if (blocked) throw cleanupFailure;
           destroy();

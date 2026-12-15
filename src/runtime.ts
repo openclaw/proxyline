@@ -66,7 +66,8 @@ type RuntimeInstall = {
   restorePending: boolean;
   pendingDestruction?: Set<http.Agent | Dispatcher>;
   onEvent: ProxylineOptions["onEvent"];
-  stopping?: boolean;
+  // Shared with other package instances through the v1 runtime symbol.
+  destroying?: boolean;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
   undiciOptions: ProxylineUndiciOptions | undefined;
@@ -1087,16 +1088,16 @@ function installRuntime(
 
 function stopRuntime(runtime: RuntimeInstall): void {
   const state = runtimeState();
-  if (state.runtime !== runtime || runtime.stopping) return;
+  if (state.runtime !== runtime || runtime.destroying) return;
   // Host setters and resource destructors can call installProxyline during teardown.
   runtime.restorePending = true;
-  runtime.stopping = true;
+  runtime.destroying = true;
   try {
     restoreAndDestroyRuntime(runtime);
     delete state.runtime;
     delete state.handle;
   } finally {
-    runtime.stopping = false;
+    runtime.destroying = false;
   }
 }
 
