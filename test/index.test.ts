@@ -1022,6 +1022,38 @@ test("proxy preparation failures settle uploads and leave downstream handler fai
   }
 });
 
+test("Undici preparation failures preserve callback ownership when options cannot be copied", async () => {
+  const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    const error = new Error("option keys fixture");
+    const signal = new AbortController().signal;
+    const body = new Readable({ read() {} });
+    const uploadError = new Promise(resolve => body.once("error", resolve));
+    const opaque = {};
+    const options = new Proxy({ ...dispatchOptions, method: "POST", body, signal, opaque } as const, {
+      ownKeys() { throw error; },
+    });
+    let calls = 0;
+    await new Promise<void>((resolve, reject) => {
+      dispatcher.request(options, (failure, data) => {
+        try {
+          calls++;
+          assert.equal(failure, error);
+          assert.equal(data.opaque, opaque);
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    });
+    assert.equal(await uploadError, error);
+    assert.equal(getEventListeners(signal, "abort").length, 0);
+    assert.equal(calls, 1);
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+  }
+});
+
 test("failed agent cleanup keeps the handle unavailable and retries only unfinished resources", () => {
   const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
   const original = http.request;

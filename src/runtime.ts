@@ -82,6 +82,8 @@ function runtimeState(): RuntimeState {
   return host[runtimeStateKey] ??= {};
 }
 
+type RequestCallback<T> = (error: Error | null, data: Dispatcher.ResponseData<T>) => void;
+
 type CompatibleDispatchHandler = {
   onError?: (error: unknown) => void;
   onResponseError?: (controller: Dispatcher.DispatchController | null, error: unknown) => void;
@@ -735,6 +737,39 @@ class RoutingDispatcher extends Dispatcher {
       ...dispatcherOptions.undici,
       factory: (origin, options) => new RoutingPool(origin, options, this.#pools),
     });
+  }
+
+  public override request<T = null>(options: Dispatcher.RequestOptions<T>, callback: RequestCallback<T>): void;
+  public override request<T = null>(options: Dispatcher.RequestOptions<T>): Promise<Dispatcher.ResponseData<T>>;
+  public override request<T = null>(
+    options: Dispatcher.RequestOptions<T>, callback?: RequestCallback<T>,
+  ): void | Promise<Dispatcher.ResponseData<T>> {
+    if (options === null || typeof options !== "object") return Reflect.apply(super.request, this, [options, callback]);
+    // Some Undici versions spread the options after subscribing the request handler to its signal.
+    // Defer that copy until dispatch has the handler and can release its signal and upload on error.
+    let signalRead = false;
+    let signal: Dispatcher.RequestOptions<T>["signal"];
+    const fields = new Proxy<Dispatcher.RequestOptions<T>>(Object.create(options), {
+      get(_target, key) {
+        if (key !== "signal") return Reflect.get(options, key);
+        if (!signalRead) {
+          signal = options.signal;
+          signalRead = true;
+        }
+        return signal;
+      },
+    });
+    const submit = (outgoing: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) => {
+      if (outgoing === fields) return this.dispatch(options, handler);
+      let copied: Dispatcher.DispatchOptions;
+      try {
+        copied = { ...options, ...outgoing };
+      } catch (error) {
+        return reportDispatchError(handler, error);
+      }
+      return this.dispatch(copied, handler);
+    };
+    return Reflect.apply(super.request, { dispatch: submit }, [fields, callback]);
   }
 
   public override dispatch(
