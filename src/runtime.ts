@@ -523,9 +523,11 @@ function createUndiciProxyAgent(
   const endpoint = new URL(proxyUrl);
   const token = resolveProxyAuthorization(endpoint);
   const proxyHostname = endpoint.hostname.replace(/^\[|\]$/g, "");
+  const connect = options.undici?.connect;
   const proxyTls =
-    options.proxyCa !== undefined || net.isIP(proxyHostname) === 6
+    connect !== undefined || options.proxyCa !== undefined || net.isIP(proxyHostname) === 6
       ? {
+          ...connect,
           ...(options.proxyCa !== undefined ? { ca: options.proxyCa } : {}),
           ...(net.isIP(proxyHostname) === 6 ? { checkServerIdentity: checkProxyServerIdentity } : {}),
         }

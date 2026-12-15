@@ -1785,6 +1785,44 @@ test("ambient mode honors lower-case proxy env variables", async () => {
   }
 });
 
+test("Undici uses the configured address family options when dialing a proxy", async (t) => {
+  const plain = t.mock.method(net, "connect");
+  const secure = t.mock.method(tls, "connect");
+  for (const secureProxy of [false, true]) {
+    const lab = await startProxyLab({ secureProxy });
+    const proxy = installGlobalProxy({
+      mode: "managed",
+      proxyUrl: lab.proxyUrl,
+      ...(lab.proxyCa !== undefined ? { proxyTls: { ca: lab.proxyCa } } : {}),
+      undici: { connect: { autoSelectFamily: false, autoSelectFamilyAttemptTimeout: 137 } },
+    });
+    const dispatcher = proxy.createUndiciDispatcher();
+    try {
+      const url = new URL("/allowed", lab.targetUrl);
+      const dial = secureProxy ? secure : plain;
+      const callsBefore = dial.mock.callCount();
+      const globalResponse = await globalThis.fetch(url);
+      assert.equal(await globalResponse.text(), "allowed via target\n");
+      const response = await dispatcher.request({ origin: url.origin, method: "GET", path: url.pathname });
+      assert.equal(await response.body.text(), "allowed via target\n");
+      const port = Number(new URL(lab.proxyUrl).port);
+      const connections = dial.mock.calls.slice(callsBefore)
+        .map((call): unknown => call.arguments[0])
+        .filter((options): options is net.TcpNetConnectOpts =>
+          typeof options === "object" && options !== null && "port" in options && Number(options.port) === port);
+      assert.ok(connections.length >= 2);
+      for (const options of connections) {
+        assert.equal(options.autoSelectFamily, false);
+        assert.equal(options.autoSelectFamilyAttemptTimeout, 137);
+      }
+    } finally {
+      await dispatcher.destroy();
+      proxy.stop();
+      await lab.close();
+    }
+  }
+});
+
 test("ambient mode routes undici fetch and helper-created agents through the same env proxy", async () => {
   const lab = await startProxyLab();
   const proxy = withProxyEnv({ HTTP_PROXY: lab.proxyUrl }, () =>
