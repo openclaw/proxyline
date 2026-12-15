@@ -166,13 +166,17 @@ function preserveDestinationTlsIdentity(
   }
 }
 
+function assertNodeRequestOwnerActive(owner: NodeRequestOwner | undefined): void {
+  if (owner?.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+}
+
 export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
   originalMethod: TMethod,
   createAgent: NodeAgentFactory,
   owner?: NodeRequestOwner,
 ): TMethod {
   return ((...args: unknown[]) => {
-    if (owner?.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+    assertNodeRequestOwnerActive(owner);
     let url: string | URL | undefined;
     let options: NodeHttpRequestOptions;
     let callback: unknown;
@@ -201,6 +205,8 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
     options.agent = agent;
     delete options.createConnection;
     try {
+      // Reading caller options can synchronously stop this installation.
+      assertNodeRequestOwnerActive(owner);
       const listener = callback as (res: http.IncomingMessage) => void;
       const request = url === undefined
         ? originalMethod(options, listener)

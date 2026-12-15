@@ -223,6 +223,49 @@ test("synchronous request construction failures release the per-request agent", 
   assert.equal(destroyed, true);
 });
 
+test("retained Node methods reject requests stopped during option preparation", () => {
+  for (const transport of [http, https]) {
+    for (const method of ["request", "get"] as const) {
+      const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.example" });
+      const captured = transport[method];
+      let reads = 0;
+      const options = {
+        get method() {
+          reads++;
+          handle.stop();
+          return "invalid method";
+        },
+      };
+      try {
+        assert.throws(() => captured(options), { code: "RUNTIME_STOPPED" });
+        assert.equal(reads, 1);
+        assert.throws(() => captured(options), { code: "RUNTIME_STOPPED" });
+        assert.equal(reads, 1);
+      } finally {
+        handle.stop();
+      }
+    }
+  }
+});
+
+test("retiring a Node request owner during agent creation releases the new agent", () => {
+  const owner = { agents: new Set<http.Agent>(), closed: false };
+  const agent = new http.Agent();
+  let releases = 0;
+  agent.destroy = () => { releases++; };
+  const method = bindNodeHttpMethod(
+    (() => assert.fail("request constructed after retirement")) as typeof http.request,
+    () => {
+      owner.closed = true;
+      return agent;
+    },
+    owner,
+  );
+  assert.throws(() => method({}), { code: "RUNTIME_STOPPED" });
+  assert.equal(releases, 1);
+  assert.equal(owner.agents.size, 0);
+});
+
 test("node HTTPS method patch uses option host overrides for destination SNI", () => {
   let captured: Record<string, unknown> | undefined;
   const request = {
