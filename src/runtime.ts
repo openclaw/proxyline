@@ -397,36 +397,28 @@ function finitePositiveInteger(value: number | undefined): number | undefined {
     : undefined;
 }
 
-function resolveUndiciBaseOptions(
+function snapshotUndiciOptions(
   options: ProxylineUndiciOptions | undefined,
-): Record<string, unknown> {
+): ProxylineUndiciOptions {
   const bodyTimeout = finiteNonNegativeInteger(options?.bodyTimeout);
   const headersTimeout = finiteNonNegativeInteger(options?.headersTimeout);
+  const attemptTimeout = finitePositiveInteger(options?.connect?.autoSelectFamilyAttemptTimeout);
+  const autoSelectFamily = options?.connect?.autoSelectFamily;
   return {
     ...(options?.allowH2 !== undefined ? { allowH2: options.allowH2 } : {}),
     ...(bodyTimeout !== undefined ? { bodyTimeout } : {}),
     ...(headersTimeout !== undefined ? { headersTimeout } : {}),
-    ...(options?.connect !== undefined
-      ? {
-          connect: {
-            ...(options.connect.autoSelectFamily !== undefined
-              ? { autoSelectFamily: options.connect.autoSelectFamily }
-              : {}),
-            ...(finitePositiveInteger(options.connect.autoSelectFamilyAttemptTimeout) !== undefined
-              ? {
-                  autoSelectFamilyAttemptTimeout: finitePositiveInteger(
-                    options.connect.autoSelectFamilyAttemptTimeout,
-                  ),
-                }
-              : {}),
-          },
-        }
+    ...(autoSelectFamily !== undefined || attemptTimeout !== undefined
+      ? { connect: {
+          ...(autoSelectFamily !== undefined ? { autoSelectFamily } : {}),
+          ...(attemptTimeout !== undefined ? { autoSelectFamilyAttemptTimeout: attemptTimeout } : {}),
+        } }
       : {}),
   };
 }
 
 function createUndiciAgent(options: ProxylineUndiciOptions | undefined): UndiciAgent {
-  return new UndiciAgent(resolveUndiciBaseOptions(options));
+  return new UndiciAgent(options);
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -520,7 +512,7 @@ function createUndiciProxyAgent(
       : undefined;
   const dispatcherFactory = createProxyClientFactory(draining);
   return new UndiciProxyAgent({
-    ...resolveUndiciBaseOptions(options.undici),
+    ...options.undici,
     uri: proxyUrl,
     ...(token === undefined ? {} : { token }),
     clientFactory: dispatcherFactory,
@@ -574,7 +566,7 @@ class RoutingDispatcher extends Dispatcher {
     this.#resolver = resolver;
     this.#dispatcherOptions = dispatcherOptions;
     this.#directDispatcher = new UndiciAgent({
-      ...resolveUndiciBaseOptions(dispatcherOptions.undici),
+      ...dispatcherOptions.undici,
       factory: (origin, options) => new RoutingPool(origin, options, this.#draining),
     });
   }
@@ -802,6 +794,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
   const proxyCa = resolveProxyTlsCa(options.proxyTls);
+  const undici = snapshotUndiciOptions(options.undici);
   if (activeRuntime !== undefined) {
     if (activePolicy === "replace") {
       activeHandle?.stop();
@@ -813,7 +806,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       proxyEnvSnapshotKey(activeRuntime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
       activeRuntime.proxyCa === proxyCa &&
       activeRuntime.bypassPolicy === options.bypassPolicy &&
-      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(options.undici ?? {})
+      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(undici)
     ) {
       return activeHandle;
     } else {
@@ -841,7 +834,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
           ambientEnv,
           bypassPolicy: options.bypassPolicy,
           proxyUrl,
-          undici: options.undici,
+          undici,
         },
       )
     : undefined;
@@ -858,8 +851,8 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     },
     createUndiciDispatcher: () =>
       stopped || !hasActiveProxy
-        ? createUndiciAgent(options.undici)
-        : new RoutingDispatcher(resolver, { proxyCa, undici: options.undici }),
+        ? createUndiciAgent(undici)
+        : new RoutingDispatcher(resolver, { proxyCa, undici }),
     createWebSocketAgent: () => {
       if (!hasActiveProxy || stopped) {
         return createDirectNodeAgent();

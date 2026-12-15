@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare effective Undici settings at install time so property order and subsequent option mutations cannot change reuse decisions.
+
 - Read replacement CA configuration before stopping an active runtime.
 
 - Keep dispatcher children reachable while closing so destruction can interrupt in-flight work.

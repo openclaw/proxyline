@@ -344,6 +344,22 @@ test("managed mode reuses compatible active runtime and replaces on request", ()
   }
 });
 
+test("reuse compares effective dispatcher settings against an install-time snapshot", () => {
+  const undici = { bodyTimeout: 10, headersTimeout: 20, connect: { autoSelectFamily: false } };
+  const config = { mode: "managed", proxyUrl: "http://proxy.test", undici } as const;
+  const handle = installGlobalProxy(config);
+  try {
+    undici.connect.autoSelectFamily = true;
+    assert.throws(() => installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), { code: "RUNTIME_ALREADY_ACTIVE" });
+    assert.equal(installGlobalProxy({
+      ...config, ifActive: "reuse-compatible",
+      undici: { headersTimeout: 20, connect: { autoSelectFamily: false }, bodyTimeout: 10 },
+    }), handle);
+  } finally {
+    handle.stop();
+  }
+});
+
 test("an unreadable replacement CA leaves the active handle installed", () => {
   const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
   const handle = installGlobalProxy(config);
