@@ -1934,6 +1934,31 @@ test("ambient mode falls back to ALL_PROXY when HTTP_PROXY scheme is unsupported
   }
 });
 
+test("Node HTTP preserves an explicit string port zero on forward and bypass paths", async () => {
+  const lab = await startProxyLab();
+  try {
+    for (const exempt of ["", "127.0.0.1:0"]) {
+      lab.events.length = 0;
+      const proxy = withProxyEnv({ HTTP_PROXY: lab.proxyUrl, NO_PROXY: exempt },
+        () => installGlobalProxy({ mode: "ambient" }));
+      try {
+        const request = readHttpOptions({ hostname: "127.0.0.1", port: "0", path: "/probe" });
+        if (exempt) {
+          await assert.rejects(request);
+          assert.equal(lab.events.length, 0);
+        } else {
+          await request;
+          assert.ok(lab.events.some(event => event.type === "request" && event.url === "http://127.0.0.1:0/probe"));
+        }
+      } finally {
+        proxy.stop();
+      }
+    }
+  } finally {
+    await lab.close();
+  }
+});
+
 test("ambient mode forwards standard proxy authorization from env proxy URL credentials", async () => {
   const requiredProxyAuthorization = `Basic ${Buffer.from("user:secret").toString("base64")}`;
   const lab = await startProxyLab({ requiredProxyAuthorization });

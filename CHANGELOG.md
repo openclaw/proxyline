@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep explicit port zero in the Node HTTP forward target and bypass decision.
+
 - Keep the original POST body when fetch receives a Request and a null or undefined body override.
 
 - Preserve caller HTTPS agent certificate checks, server names, and Node’s agent-over-request TLS option precedence.

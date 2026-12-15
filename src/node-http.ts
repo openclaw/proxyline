@@ -231,7 +231,7 @@ function normalizedPort(value: unknown): number | undefined {
     return undefined;
   }
   const port = Number(value);
-  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+  return value !== "" && Number.isInteger(port) && port >= 0 && port <= 65_535 ? port : undefined;
 }
 
 function normalizedPositiveInteger(value: unknown): number | undefined {
