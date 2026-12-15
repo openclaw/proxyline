@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve Undici handler receivers without reading callback names or lengths during dispatch.
+
 - Notify remaining queued dispatcher requests when another request’s cleanup listener throws.
 
 - Keep the original shutdown reason and prevent a new TLS connection when a queued request’s cleanup callback throws.

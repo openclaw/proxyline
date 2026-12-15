@@ -485,6 +485,11 @@ const checkProxyServerIdentity: typeof tls.checkServerIdentity = (hostname, cert
   return tls.checkServerIdentity(normalizedHostname, certificate);
 };
 
+function handlerMember(handler: Dispatcher.DispatchHandler, key: PropertyKey): unknown {
+  const value = Reflect.get(handler, key);
+  return typeof value === "function" ? (...args: unknown[]) => Reflect.apply(value, handler, args) : value;
+}
+
 type PoolConnector = Extract<UndiciPool.Options["connect"], (...args: never[]) => unknown>;
 
 type TunnelHandshake = { owner: symbol; retain: (socket: Duplex) => void };
@@ -547,8 +552,7 @@ class RoutingPool extends UndiciPool {
             catch (error) { failures.push(error); return undefined; }
           };
         }
-        const value = Reflect.get(handler, key);
-        return typeof value === "function" ? Function.prototype.bind.call(value, handler) : value;
+        return handlerMember(handler, key);
       },
       set(_target, key, value) { return Reflect.set(handler, key, value, handler); },
     });
@@ -807,8 +811,7 @@ function dispatchToProxy(target: UndiciProxyAgent, options: Dispatcher.DispatchO
   const downstream = new Proxy<Dispatcher.DispatchHandler>(Object.create(handler), {
     get(_target, key) {
       delegated = true;
-      const value = Reflect.get(handler, key);
-      return typeof value === "function" ? Function.prototype.bind.call(value, handler) : value;
+      return handlerMember(handler, key);
     },
     set(_target, key, value) {
       delegated = true;

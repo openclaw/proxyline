@@ -2549,6 +2549,43 @@ test("dispatcher destruction preserves the caller's error for active proxy reque
   }
 });
 
+test("dispatcher handlers keep their receiver without reading callback metadata", async () => {
+  const peer = http.createServer((_req, res) => res.end("ok"));
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const endpoint = `http://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+  try {
+    for (const direct of [true, false]) {
+      const handle = installGlobalProxy({ mode: "managed", proxyUrl: endpoint, bypassPolicy: () => direct });
+      const dispatcher = handle.createUndiciDispatcher();
+      try {
+        const events: Array<string | number> = [];
+        await new Promise<void>((resolve, reject) => {
+          const handler: Dispatcher.DispatchHandler = {
+            onRequestStart() { assert.equal(this, handler); events.push("start"); },
+            onResponseStart(_controller: Dispatcher.DispatchController, status: number) { events.push(status); },
+            onResponseData(_controller: Dispatcher.DispatchController, chunk: Buffer) { events.push(chunk.toString()); },
+            onResponseEnd() { resolve(); },
+            onResponseError(_controller: Dispatcher.DispatchController, error: Error) { reject(error); },
+          };
+          if (direct) Object.freeze(handler);
+          for (const field of ["name", "length"]) {
+            Object.defineProperty(handler.onRequestStart, field, { get() { throw new Error("read callback " + field); } });
+          }
+          dispatcher.dispatch({ origin: direct ? endpoint : "http://origin.test", path: "/", method: "GET" }, handler);
+        });
+        assert.deepEqual(events, ["start", 200, "ok"]);
+      } finally {
+        await dispatcher.destroy();
+        handle.stop();
+      }
+    }
+  } finally {
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
+  }
+});
+
 test("dispatcher destruction closes a pending TLS handshake", { timeout: 15000 }, async () => {
   const server = net.createServer();
   server.listen(0, "127.0.0.1");
