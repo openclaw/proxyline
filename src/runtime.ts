@@ -504,7 +504,7 @@ class RoutingPool extends UndiciPool {
 
 function createProxyClientFactory(
   draining: Set<UndiciPool>,
-  defaults: ProxylineUndiciOptions | undefined,
+  defaults?: ProxylineUndiciOptions,
 ): UndiciProxyClientFactory {
   const { headersTimeout, bodyTimeout } = defaults ?? {};
   return (origin: URL, options: object): Dispatcher => {
@@ -540,13 +540,13 @@ function createUndiciProxyAgent(
           ...(net.isIP(proxyHostname) === 6 ? { checkServerIdentity: checkProxyServerIdentity } : {}),
         }
       : undefined;
-  const dispatcherFactory = createProxyClientFactory(draining, options.undici);
   return new UndiciProxyAgent({
     ...options.undici,
     uri: proxyUrl,
     ...(token === undefined ? {} : { token }),
-    clientFactory: dispatcherFactory,
-    factory: dispatcherFactory,
+    // Application timeouts belong to the request pool. The CONNECT exchange has its own lifetime.
+    clientFactory: createProxyClientFactory(draining),
+    factory: createProxyClientFactory(draining, options.undici),
     ...(proxyTls !== undefined ? { proxyTls } : {}),
   } as ConstructorParameters<typeof UndiciProxyAgent>[0]);
 }

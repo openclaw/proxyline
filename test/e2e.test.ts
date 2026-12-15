@@ -1795,6 +1795,10 @@ test("forwarded Undici requests inherit pool timeouts and honor per-request over
     const timer = setTimeout(() => res.end(body ? "b" : "ok"), 2100);
     res.once("close", () => clearTimeout(timer));
   });
+  peer.on("connect", (_req, socket) => {
+    const timer = setTimeout(() => socket.end("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"), 2100);
+    socket.once("close", () => clearTimeout(timer));
+  });
   peer.listen(0, "127.0.0.1");
   await once(peer, "listening");
   const proxy = installGlobalProxy({
@@ -1813,6 +1817,7 @@ test("forwarded Undici requests inherit pool timeouts and honor per-request over
       assert.rejects(read(getGlobalDispatcher(), "/body"), { code: "UND_ERR_BODY_TIMEOUT" }),
       read(owned, "/headers", { headersTimeout: 0 }).then(text => assert.equal(text, "ok")),
       read(owned, "/body", { bodyTimeout: 0 }).then(text => assert.equal(text, "ab")),
+      assert.rejects(read(owned, "/secure", { origin: "https://destination.test", headersTimeout: 0 }), /503/),
     ]);
   } finally {
     await owned.destroy();
