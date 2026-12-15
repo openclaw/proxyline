@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor installation retirement during Node header preparation before calling route callbacks or assigning a request to a transport agent.
+
 - Reject Node requests when reading caller options stops the installation, and release any agent allocated during preparation.
 
 - Close all Node proxy child agents on destroy when resolving connection options starts another request on the same route.

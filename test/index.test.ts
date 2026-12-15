@@ -248,6 +248,37 @@ test("retained Node methods reject requests stopped during option preparation", 
   }
 });
 
+test("retained Node methods check ownership after native header preparation", (t) => {
+  // Keep this check independent of local socket and DNS configuration.
+  const unexpectedConnection = () => assert.fail("retired request reached connection setup");
+  t.mock.method(http.Agent.prototype, "createConnection", unexpectedConnection);
+  t.mock.method(https.Agent.prototype, "createConnection", unexpectedConnection);
+  for (const transport of [http, https]) {
+    for (const method of ["request", "get"] as const) {
+      for (const ipc of [false, true]) {
+        let routes = 0;
+        const handle = installProxyline({
+          mode: "managed", proxyUrl: "http://proxy.example",
+          bypassPolicy: () => { routes++; return true; },
+        });
+        const captured = transport[method];
+        let reads = 0;
+        try {
+          assert.throws(() => captured({
+            hostname: "origin.example",
+            ...(ipc ? { socketPath: "unused.sock" } : {}),
+            headers: { get accept() { reads++; handle.stop(); return "text/plain"; } },
+          }), { code: "RUNTIME_STOPPED" });
+          assert.equal(reads, 1);
+          assert.equal(routes, 0);
+        } finally {
+          handle.stop();
+        }
+      }
+    }
+  }
+});
+
 test("retiring a Node request owner during agent creation releases the new agent", () => {
   const owner = { agents: new Set<http.Agent>(), closed: false };
   const agent = new http.Agent();

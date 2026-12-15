@@ -76,6 +76,7 @@ type NodeProxyAgentOptions = NodeAgentOptions & {
 const INVALID_PROXY_TARGET_HOST_DELIMITER_PATTERN = /[/:?#@\\]/;
 const INVALID_PROXY_TARGET_HOST_CONTROL_PATTERN = /[\u0000-\u0020\u007f]/;
 const nodeAgentDefaultPorts = new WeakMap<object, number>();
+const nodeRequestOwners = new WeakMap<ProxylineNodeProxyAgent, NodeRequestOwner>();
 
 export const CALLER_AGENT_TLS_OPTION_KEYS = [
   "ca",
@@ -166,7 +167,7 @@ function preserveDestinationTlsIdentity(
   }
 }
 
-function assertNodeRequestOwnerActive(owner: NodeRequestOwner | undefined): void {
+export function assertNodeRequestOwnerActive(owner: NodeRequestOwner | undefined): void {
   if (owner?.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
 }
 
@@ -976,6 +977,7 @@ export class ProxylineNodeProxyAgent extends http.Agent {
       (req.onSocket as (socket: net.Socket | null) => void)(null);
       return;
     }
+    assertNodeRequestOwnerActive(nodeRequestOwners.get(this));
     const stackProtocol = this.#callStackProtocol();
     const agentOptions =
       stackProtocol === "https" && options.secureEndpoint !== true
@@ -1029,12 +1031,15 @@ export function createNodeProxyAgent(
   resolver: ProxyResolver,
   proxyCa: string | undefined,
   defaultProtocol: "http" | "https" = "http",
+  owner?: NodeRequestOwner,
 ): ProxylineNodeProxyAgent {
-  return new ProxylineNodeProxyAgent({
+  const agent = new ProxylineNodeProxyAgent({
     defaultProtocol,
     getProxyForUrl: (url, surface, request) => resolver.getProxyForUrl(url, surface, request?.path),
     ...(proxyCa !== undefined ? { proxyTls: { ca: proxyCa } } : {}),
   });
+  if (owner !== undefined) nodeRequestOwners.set(agent, owner);
+  return agent;
 }
 
 export function createDirectNodeAgent(): ProxylineNodeProxyAgent {

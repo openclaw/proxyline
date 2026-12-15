@@ -29,6 +29,7 @@ import {
   type ProxyEnvSnapshot,
 } from "./env.js";
 import {
+  assertNodeRequestOwnerActive,
   bindNodeHttpMethod,
   createDirectNodeAgent,
   createNodeProxyAgent,
@@ -1033,13 +1034,14 @@ function installRuntime(
   const nodeResolver: ProxyResolver = {
     ...resolver,
     getProxyForUrl: (...args) => {
+      assertNodeRequestOwnerActive(requestOwner);
       const route = resolver.getProxyForUrl(...args);
-      if (requestOwner.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+      assertNodeRequestOwnerActive(requestOwner);
       return route;
     },
   };
-  const nodeHttpAgent = createNodeProxyAgent(nodeResolver, proxyCa, "http");
-  const nodeHttpsAgent = createNodeProxyAgent(nodeResolver, proxyCa, "https");
+  const nodeHttpAgent = createNodeProxyAgent(nodeResolver, proxyCa, "http", requestOwner);
+  const nodeHttpsAgent = createNodeProxyAgent(nodeResolver, proxyCa, "https", requestOwner);
   const originalDispatcher = getGlobalDispatcher();
   const installedDispatcher = new RoutingDispatcher(resolver, {
     proxyCa,
@@ -1066,9 +1068,9 @@ function installRuntime(
     patchProperty(runtime, https, "globalAgent", nodeHttpsAgent as unknown as typeof https.globalAgent);
     for (const method of ["request", "get"] as const) {
       patchProperty(runtime, http, method, bindNodeHttpMethod(http[method], () =>
-        createNodeProxyAgent(nodeResolver, proxyCa, "http"), requestOwner));
+        createNodeProxyAgent(nodeResolver, proxyCa, "http", requestOwner), requestOwner));
       patchProperty(runtime, https, method, bindNodeHttpMethod(https[method], () =>
-        createNodeProxyAgent(nodeResolver, proxyCa, "https"), requestOwner));
+        createNodeProxyAgent(nodeResolver, proxyCa, "https", requestOwner), requestOwner));
     }
     runtime.restore.push(() => {
       if (getGlobalDispatcher() === installedDispatcher) setGlobalDispatcher(originalDispatcher);
