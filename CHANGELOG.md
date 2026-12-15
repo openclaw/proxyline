@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ambient Node agents read only connection controls used by the selected proxy protocol when caching a child agent.
+
 - Read proxy TLS connection controls once so certificate verification uses the selected value throughout the handshake.
 
 - Honor synchronous cancellation during CONNECT option resolution and socket creation.

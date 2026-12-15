@@ -27,6 +27,13 @@ type NodeHttpMethod = typeof http.request;
 type NodeAgentFactory = (options: NodeHttpRequestOptions) => http.Agent;
 type NodeAgentOptions = http.AgentOptions & https.AgentOptions;
 type ResolveProxyConnectOptions = (proxyUrl: string) => ProxyConnectOptions;
+
+function snapshotProxyConnectOptions(proxy: URL, controls: ProxyConnectOptions = {}): ProxyConnectOptions {
+  const { lookup } = controls;
+  if (proxy.protocol === "http:") return { lookup };
+  const { ca, cert, key, passphrase, servername, rejectUnauthorized } = controls;
+  return { lookup, ca, cert, key, passphrase, servername, rejectUnauthorized };
+}
 const pendingRequestSymbol = Symbol("proxyline.pendingRequest");
 type NodeAgentRequestOptions = http.RequestOptions & https.RequestOptions & {
   secureEndpoint?: boolean;
@@ -984,7 +991,7 @@ export class ProxylineNodeProxyAgent extends http.Agent {
     if (agent === undefined) {
       // Each cached child owns a snapshot; later mutation of the caller's
       // options cannot change an already-selected proxy connection policy.
-      const proxyConnect = { ...this.#resolveProxyConnectOptions?.(proxyUrl.href) };
+      const proxyConnect = snapshotProxyConnectOptions(proxyUrl, this.#resolveProxyConnectOptions?.(proxyUrl.href));
       const newAgent = tunnel
         ? new ProxylineConnectAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect)
         : new ProxylineHttpForwardAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect);

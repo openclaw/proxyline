@@ -1402,6 +1402,35 @@ for (const protocol of ["http", "https"] as const) {
   });
 }
 
+for (const secureProxy of [false, true]) {
+  test(`ambient helper reads only applicable controls for a ${secureProxy ? "TLS" : "plain"} proxy`, async () => {
+    const lab = await startProxyLab({ secureProxy });
+    let caReads = 0;
+    const controls = {
+      get ca() {
+        assert.ok(secureProxy, "a plain proxy read the TLS trust control");
+        caReads++;
+        return lab.proxyCa;
+      },
+      get path(): never { throw new Error("read an unsupported proxy control"); },
+    };
+    const agent = withProxyEnv({ HTTP_PROXY: lab.proxyUrl }, () =>
+      createAmbientNodeProxyAgent({ protocol: "http", resolveProxyConnectOptions: () => controls }),
+    );
+    try {
+      assert.ok(agent);
+      for (let i = 0; i < 2; i++) {
+        assert.deepEqual(await readHttp(`${lab.targetUrl}/allowed`, agent), { status: 200, body: "allowed via target\n" });
+      }
+      assert.equal(caReads, secureProxy ? 1 : 0);
+      assert.equal(lab.events.filter(event => event.type === "request").length, 2);
+    } finally {
+      agent?.destroy();
+      await lab.close();
+    }
+  });
+}
+
 test("proxy connection controls keep two proxy policies separate in one cached agent", { timeout: 15_000 }, async () => {
   const forward = await startProxyLab({
     secureProxy: true,
