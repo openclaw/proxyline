@@ -114,6 +114,16 @@ test("docs builder removes generated heading markup without reviving tags", (t) 
   assert.doesNotMatch(html, /<script>ipt/);
 });
 
+test("CRLF frontmatter selects the same permalink as LF", (t) => {
+  const fixture = createDocsFixture(t);
+  fs.writeFileSync(path.join(fixture, "docs", "README.md"), "# Home\n");
+  fs.writeFileSync(path.join(fixture, "docs", "getting-started.md"),
+    "---\r\npermalink: /intro/\r\n---\r\n# Guide\r\n");
+  const result = runDocsBuild(fixture);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(fs.existsSync(path.join(fixture, "dist", "docs-site", "intro", "index.html")));
+});
+
 test("prepack build does not install or rewrite dependencies", () => {
   const script = fs.readFileSync(path.join(repoRoot, "scripts", "prepack-build.mjs"), "utf8");
 

@@ -41,7 +41,7 @@ fs.mkdirSync(outDir, { recursive: true });
 
 const allPages = allMarkdown(docsDir).map((file) => {
   const rel = path.relative(docsDir, file).replaceAll(path.sep, "/");
-  const raw = fs.readFileSync(file, "utf8");
+  const raw = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   const { frontmatter, body } = parseFrontmatter(raw);
   const cleaned = stripStrayDirectives(body);
   const title = frontmatter.title || firstHeading(cleaned) || titleize(path.basename(rel, ".md"));
@@ -171,9 +171,7 @@ function parseFrontmatter(raw) {
 }
 
 function stripStrayDirectives(body) {
-  return body
-    .replace(/\r\n/g, "\n")
-    .split("\n")
+  return body.split("\n")
     .filter((line) => !/^\s*\{:\s*[^}]*\}\s*$/.test(line))
     .map((line) => line.replace(/\s*\{:\s*[^}]*\}\s*$/, ""))
     .join("\n");
@@ -577,7 +575,7 @@ function layout({ page, html, toc, prev, next, sectionName }) {
 }
 
 function pageCanonicalUrl(page) {
-  if (!siteBase) return page.outRel;
+  if (!siteBase) return hrefToOutRel(page.outRel, page.outRel);
   if (page.outRel === "index.html") return `${siteBase}/`;
   const rel = page.outRel.endsWith("/index.html") ? page.outRel.slice(0, -"index.html".length) : page.outRel;
   return `${siteBase}/${rel}`;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor docs frontmatter and permalinks with Windows line endings.
+
 - Keep standalone ambient agents available for other destinations when NO_PROXY exempts a particular hostname.
 
 - Include low-level Undici query options in routing and bypass decisions.
