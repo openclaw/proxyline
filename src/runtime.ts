@@ -58,6 +58,7 @@ type RuntimeInstall = {
   nodeHttpAgent: ProxylineNodeProxyAgent;
   nodeHttpsAgent: ProxylineNodeProxyAgent;
   restore: Array<() => void>;
+  restorePending: boolean;
   proxyCa: string | undefined;
   proxyUrl: string | undefined;
   undiciOptions: ProxylineUndiciOptions | undefined;
@@ -708,6 +709,7 @@ function installRuntime(
     nodeHttpAgent,
     nodeHttpsAgent,
     restore: [],
+    restorePending: false,
     proxyCa,
     proxyUrl: options.proxyUrl?.href,
     undiciOptions: options.undici,
@@ -744,19 +746,24 @@ function stopRuntime(runtime: RuntimeInstall): void {
     return;
   }
   const errors: unknown[] = [];
-  for (const restore of [...runtime.restore].reverse()) {
+  const pending = runtime.restore.splice(0).reverse();
+  for (const restore of pending) {
     try {
       restore();
     } catch (error) {
+      runtime.restore.unshift(restore);
       errors.push(error);
     }
+  }
+  if (errors.length) {
+    runtime.restorePending = true;
+    throw new AggregateError(errors, "Failed to restore Proxyline globals.");
   }
   void runtime.installedDispatcher.destroy();
   runtime.nodeHttpAgent.destroy();
   runtime.nodeHttpsAgent.destroy();
   delete state.runtime;
   delete state.handle;
-  if (errors.length) throw new AggregateError(errors, "Failed to restore Proxyline globals.");
 }
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {
@@ -770,10 +777,13 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     );
   }
 
+  // Installation can fail before a handle exists. Retry its outstanding rollback first.
+  if (state.runtime?.restorePending && state.handle === undefined) stopRuntime(state.runtime);
   const activePolicy = options.ifActive ?? "error";
   if (state.runtime !== undefined && activePolicy !== "replace") {
     if (
       activePolicy === "reuse-compatible" &&
+      !state.runtime.restorePending &&
       state.handle !== undefined &&
       state.runtime.mode === options.mode &&
       state.runtime.proxyUrl === proxyUrl?.href &&
@@ -856,8 +866,11 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
         return;
       }
       stopped = true;
-      if (runtime !== undefined) {
-        stopRuntime(runtime);
+      try {
+        if (runtime !== undefined) stopRuntime(runtime);
+      } catch (error) {
+        stopped = false;
+        throw error;
       }
       emit(options.onEvent, { type: "runtime.stopped", mode: options.mode });
     },

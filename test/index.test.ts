@@ -888,6 +888,25 @@ test("partial installation rolls back a read-only global and permits a retry", (
   assert.equal(http.request, original);
 });
 
+test("stop retries a locked method before yielding ownership", () => {
+  const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const descriptor = Object.getOwnPropertyDescriptor(http, "request")!;
+  const first = installGlobalProxy(config);
+  try {
+    Object.defineProperty(http, "request", { writable: false });
+    assert.throws(() => first.stop(), AggregateError);
+    assert.throws(() => installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), { code: "RUNTIME_ALREADY_ACTIVE" });
+    Object.defineProperty(http, "request", { writable: true });
+    first.stop();
+    const next = installGlobalProxy(config);
+    next.stop();
+    assert.equal(http.request, descriptor.value);
+  } finally {
+    Object.defineProperty(http, "request", descriptor);
+    first.stop();
+  }
+});
+
 test("stop preserves a newer HTTP method installed by another owner", () => {
   const previous = http.request;
   const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });

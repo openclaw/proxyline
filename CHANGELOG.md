@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow stop to retry a temporarily locked global before a later install takes ownership.
+
 - Keep noncanonical raw request targets on the managed proxy when their normalized spelling matches a bypass.
 
 - Restore only globals still owned by Proxyline, including after a partial installation.
