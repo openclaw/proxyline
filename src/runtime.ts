@@ -70,8 +70,17 @@ type RuntimeInstall = {
   undiciOptions: ProxylineUndiciOptions | undefined;
 };
 
-let activeRuntime: RuntimeInstall | undefined;
-let activeHandle: ProxylineHandle | undefined;
+type RuntimeState = {
+  runtime?: RuntimeInstall;
+  handle?: ProxylineHandle;
+};
+
+const runtimeStateKey = Symbol.for("@openclaw/proxyline.runtime.v1");
+const host = globalThis as typeof globalThis & { [runtimeStateKey]?: RuntimeState };
+
+function runtimeState(): RuntimeState {
+  return host[runtimeStateKey] ??= {};
+}
 
 type CompatibleDispatchHandler = Dispatcher.DispatchHandler & {
   onError?: (error: Error) => void;
@@ -200,7 +209,8 @@ function createProxylineRequestFromRequestLike(
 }
 
 const proxylineFetch: typeof globalThis.fetch = async (input, init) => {
-  const dispatcher = activeRuntime?.mode === "managed" ? activeRuntime.installedDispatcher : undefined;
+  const state = runtimeState();
+  const dispatcher = state.runtime?.mode === "managed" ? state.runtime.installedDispatcher : undefined;
   if (init != null && typeof init !== "object" && typeof init !== "function") {
     throw new TypeError(`Request constructor: Expected ${String(init)} to be one of: Null, Undefined, Object.`);
   }
@@ -681,7 +691,8 @@ function installRuntime(
     undici: ProxylineUndiciOptions | undefined;
   },
 ): RuntimeInstall {
-  if (activeRuntime !== undefined) {
+  const state = runtimeState();
+  if (state.runtime !== undefined) {
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
   const snapshot: NodeHttpStackSnapshot = {
@@ -722,7 +733,7 @@ function installRuntime(
     snapshot,
     undiciOptions: options.undici,
   };
-  activeRuntime = runtime;
+  state.runtime = runtime;
   try {
     http.globalAgent = nodeHttpAgent;
     https.globalAgent = nodeHttpsAgent as unknown as typeof https.globalAgent;
@@ -752,7 +763,7 @@ function installRuntime(
     globalThis.Headers = originalHeaders;
     globalThis.Request = originalRequest;
     globalThis.Response = originalResponse;
-    activeRuntime = undefined;
+    delete state.runtime;
     void installedDispatcher.destroy();
     nodeHttpAgent.destroy();
     nodeHttpsAgent.destroy();
@@ -762,7 +773,8 @@ function installRuntime(
 }
 
 function stopRuntime(runtime: RuntimeInstall): void {
-  if (activeRuntime !== runtime) {
+  const state = runtimeState();
+  if (state.runtime !== runtime) {
     return;
   }
   restoreNodeHttpSnapshot(runtime.snapshot);
@@ -775,11 +787,12 @@ function stopRuntime(runtime: RuntimeInstall): void {
   void runtime.installedDispatcher.destroy();
   runtime.nodeHttpAgent.destroy();
   runtime.nodeHttpsAgent.destroy();
-  activeRuntime = undefined;
-  activeHandle = undefined;
+  delete state.runtime;
+  delete state.handle;
 }
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {
+  const state = runtimeState();
   const proxyUrl = options.mode === "managed" ? normalizeProxyUrl(options.proxyUrl) : undefined;
   const ambientEnv = proxyUrl === undefined ? readProxyEnv() : undefined;
   if (options.mode === "managed" && proxyUrl === undefined) {
@@ -790,24 +803,24 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
 
   const activePolicy = options.ifActive ?? "error";
-  if (activeRuntime !== undefined && activePolicy !== "replace") {
+  if (state.runtime !== undefined && activePolicy !== "replace") {
     if (
       activePolicy === "reuse-compatible" &&
-      activeHandle !== undefined &&
-      activeRuntime.mode === options.mode &&
-      activeRuntime.proxyUrl === proxyUrl?.href &&
-      proxyEnvSnapshotKey(activeRuntime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
-      activeRuntime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
-      activeRuntime.bypassPolicy === options.bypassPolicy &&
-      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici))
+      state.handle !== undefined &&
+      state.runtime.mode === options.mode &&
+      state.runtime.proxyUrl === proxyUrl?.href &&
+      proxyEnvSnapshotKey(state.runtime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
+      state.runtime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
+      state.runtime.bypassPolicy === options.bypassPolicy &&
+      JSON.stringify(state.runtime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici))
     ) {
-      return activeHandle;
+      return state.handle;
     }
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
   const proxyCa = resolveProxyTlsCa(options.proxyTls);
   const undici = snapshotUndiciOptions(options.undici);
-  if (activePolicy === "replace") activeHandle?.stop();
+  if (activePolicy === "replace") state.handle?.stop();
 
   let stopped = false;
   const dynamicBypasses = createDynamicBypassRegistry();
@@ -888,7 +901,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     },
   };
 
-  activeHandle = hasActiveProxy ? handle : activeHandle;
+  if (hasActiveProxy) state.handle = handle;
   emit(options.onEvent, {
     type: "runtime.installed",
     mode: options.mode,

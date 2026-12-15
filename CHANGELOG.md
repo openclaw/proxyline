@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Coordinate active installs across separately loaded copies of Proxyline in the same JavaScript realm.
+
 - Compare effective Undici settings at install time so property order and subsequent option mutations cannot change reuse decisions.
 
 - Read replacement CA configuration before stopping an active runtime.

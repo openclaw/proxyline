@@ -336,3 +336,22 @@ test("package entrypoint streams preinstall Request bodies without buffering fir
     await lab.close();
   }
 });
+
+test("independent module instances share the active installation", async () => {
+  const other = await import(new URL("../dist/runtime.js?instance=other", import.meta.url).href) as typeof import("../dist/runtime.js");
+  const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const first = installGlobalProxy(config);
+  try {
+    assert.throws(() => other.installProxyline(config), { code: "RUNTIME_ALREADY_ACTIVE" });
+    assert.equal(other.installProxyline({ ...config, ifActive: "reuse-compatible" }), first);
+    const replacement = other.installProxyline({ ...config, ifActive: "replace" });
+    try {
+      first.stop();
+      assert.equal(installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), replacement);
+    } finally {
+      replacement.stop();
+    }
+  } finally {
+    first.stop();
+  }
+});
