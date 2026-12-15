@@ -1,5 +1,5 @@
-import { ConnectResponseReader } from "../src/connect-response.js";
 import assert from "node:assert/strict";
+import { withProxyEnv } from "./support/proxy-env.js";
 import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
@@ -15,43 +15,10 @@ import {
   redactProxyUrl,
   type ProxylineEvent,
 } from "../src/index.js";
+import { ConnectResponseReader } from "../src/connect-response.js";
 import { formatConnectAuthority } from "../src/connect.js";
 import { decodeProxyUserinfoComponent } from "../src/shared.js";
 import { bindNodeHttpMethod, CALLER_AGENT_TLS_OPTION_KEYS } from "../src/node-http.js";
-
-function withProxyEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
-  const keys = [
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-  ] as const;
-  const previous: Record<string, string | undefined> = {};
-  for (const key of keys) {
-    previous[key] = process.env[key];
-    delete process.env[key];
-  }
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) {
-      process.env[key] = value;
-    }
-  }
-  try {
-    return run();
-  } finally {
-    for (const key of keys) {
-      if (previous[key] === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = previous[key];
-      }
-    }
-  }
-}
 
 const dispatchOptions = {
   method: "GET",

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withProxyEnv } from "./support/proxy-env.js";
 import { once } from "node:events";
 import http from "node:http";
 import https from "node:https";
@@ -20,40 +21,6 @@ import { createNodeProxyAgent } from "../src/node-http.js";
 import type { ProxyResolver } from "../src/types.js";
 import { startProxyLab } from "./support/proxy-lab.js";
 import { createProxyTestCertificate } from "./support/proxy-cert.js";
-
-function withProxyEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
-  const keys = [
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-  ] as const;
-  const previous: Record<string, string | undefined> = {};
-  for (const key of keys) {
-    previous[key] = process.env[key];
-    delete process.env[key];
-  }
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) {
-      process.env[key] = value;
-    }
-  }
-  try {
-    return run();
-  } finally {
-    for (const key of keys) {
-      if (previous[key] === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = previous[key];
-      }
-    }
-  }
-}
 
 async function readHttp(url: string, agent?: http.Agent): Promise<{ status: number; body: string }> {
   return await new Promise((resolve, reject) => {
