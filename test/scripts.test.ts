@@ -59,6 +59,22 @@ test("docs builder preserves query ampersands in markdown link hrefs", (t) => {
   assert.doesNotMatch(html, /@@CODE/);
 });
 
+test("docs builder preserves code through a closing fence or the end of the page", (t) => {
+  const fixture = createDocsFixture(t);
+  fs.writeFileSync(path.join(fixture, "docs", "getting-started.md"), "# Guide\n");
+  fs.writeFileSync(path.join(fixture, "docs", "README.md"), [
+    "# Home", "", "```text", "first", "```js", "still code", "```",
+    "", "after the closed block", "", "```text", "last <line>",
+  ].join("\n"));
+
+  const result = runDocsBuild(fixture);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const html = fs.readFileSync(path.join(fixture, "dist", "docs-site", "index.html"), "utf8");
+  assert.ok(html.includes('<pre><code class="language-text">first\n```js\nstill code</code></pre>'));
+  assert.ok(html.includes("<p>after the closed block</p>"));
+  assert.ok(html.includes('<pre><code class="language-text">last &lt;line&gt;</code></pre>'));
+});
+
 test("docs builder rejects duplicate output paths", (t) => {
   const fixture = createDocsFixture(t);
   fs.writeFileSync(

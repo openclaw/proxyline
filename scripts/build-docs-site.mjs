@@ -241,6 +241,11 @@ function markdownToHtml(markdown, currentRel) {
     html.push(`<p>${inline(paragraph.join(" "), currentRel)}</p>`);
     paragraph = [];
   };
+  const flushFence = () => {
+    if (!fence) return;
+    html.push(`<pre><code class="language-${escapeAttr(fence.lang)}">${highlightCode(fence.lines.join("\n"), fence.lang)}</code></pre>`);
+    fence = null;
+  };
   const closeList = () => {
     if (!list) return;
     html.push(`</${list}>`);
@@ -280,20 +285,16 @@ function markdownToHtml(markdown, currentRel) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fenceMatch = line.match(/^```([\w+-]+)?\s*$/);
+    if (fence) {
+      if (fenceMatch && !fenceMatch[1]) flushFence();
+      else fence.lines.push(line);
+      continue;
+    }
     if (fenceMatch) {
       flushParagraph();
       closeList();
       flushBlockquote();
-      if (fence) {
-        html.push(`<pre><code class="language-${escapeAttr(fence.lang)}">${highlightCode(fence.lines.join("\n"), fence.lang)}</code></pre>`);
-        fence = null;
-      } else {
-        fence = { lang: fenceMatch[1] || "text", lines: [] };
-      }
-      continue;
-    }
-    if (fence) {
-      fence.lines.push(line);
+      fence = { lang: fenceMatch[1] || "text", lines: [] };
       continue;
     }
     if (/^>\s?/.test(line)) {
@@ -367,6 +368,7 @@ function markdownToHtml(markdown, currentRel) {
   flushParagraph();
   closeList();
   flushBlockquote();
+  flushFence();
   return html.join("\n");
 }
 

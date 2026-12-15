@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve fenced examples through the end of a documentation page and keep language-tagged fence lines inside examples.
+
 - Restore missing or inherited Fetch globals on stop or installation rollback, including values held by inherited setters.
 
 - Handle rejected promises from event observers during installation, routing decisions, and shutdown.
