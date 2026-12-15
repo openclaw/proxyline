@@ -278,7 +278,7 @@ type OpenProxyConnectTunnelOptions = Readonly<{
 - `proxyTls` — CA trust for HTTPS proxies. See [Proxy TLS](./proxy-tls.md).
 - `proxyConnect` — prepared connection controls for this proxy hop; see below.
 - `targetHost` / `targetPort` — what to ask the proxy to connect to.
-- `timeoutMs` — overall budget for the CONNECT handshake. Defaults to `30000` when omitted. Pass `0` for no timeout.
+- `timeoutMs` — overall budget for the CONNECT handshake. Defaults to `30000` when omitted. Finite budgets may exceed the native timer range. Pass `0` or `Infinity` for no timeout.
 - `signal` — optional caller cancellation; aborting rejects the handshake and destroys its active proxy socket.
 
 ### `AmbientNodeProxyAgentOptions`

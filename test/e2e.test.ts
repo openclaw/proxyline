@@ -3026,6 +3026,22 @@ test("CONNECT helper rejects non-2xx proxy responses", async () => {
   });
 });
 
+test("CONNECT budgets above the native timer range still allow a delayed handshake", { timeout: 5000 }, async () => {
+  for (const timeoutMs of [2 ** 31, Number.MAX_SAFE_INTEGER, Infinity]) {
+    await withStalledConnectProxy(async (proxyUrl, active) => {
+      const reply = setInterval(() => {
+        for (const socket of active) if (!socket.writableEnded) socket.end("HTTP/1.1 200 OK\r\n\r\n");
+      }, 20);
+      try {
+        const socket = await openProxyConnectTunnel({ proxyUrl, targetHost: "target.test", targetPort: 443, timeoutMs });
+        socket.destroy();
+      } finally {
+        clearInterval(reply);
+      }
+    });
+  }
+});
+
 test("CONNECT helper times out stalled proxy responses", async () => {
   await withStalledConnectProxy(async (proxyUrl) => {
     await assert.rejects(

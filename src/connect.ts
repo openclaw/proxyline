@@ -37,6 +37,23 @@ export function resolveProxyConnectTimeoutMs(timeoutMs: number | undefined): num
 export function isSuccessfulConnectStatus(statusLine: string): boolean {
   return /^HTTP\/1\.[01] 2\d\d(?: |$)/.test(statusLine);
 }
+// Node reduces a timeout above this limit to one millisecond.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+function scheduleConnectTimeout(ms: number, expire: () => void): () => void {
+  const deadline = performance.now() + ms;
+  let timer: NodeJS.Timeout;
+  const arm = (remaining: number): void => {
+    if (remaining > MAX_TIMER_DELAY_MS) {
+      timer = setTimeout(() => arm(deadline - performance.now()), MAX_TIMER_DELAY_MS);
+    } else {
+      timer = setTimeout(expire, Math.max(1, remaining));
+    }
+  };
+  arm(ms);
+  return () => clearTimeout(timer);
+}
+
 const INVALID_CONNECT_AUTHORITY_PATTERN = /[\u0000-\u0020\u007f]/;
 const INVALID_CONNECT_HOST_DELIMITER_PATTERN = /[/:?#@\\]/;
 
@@ -100,14 +117,12 @@ export async function openProxyConnectTunnel(
   return await new Promise<ProxySocket>((resolve, reject) => {
     let settled = false;
     const response = new ConnectResponseReader();
-    let timeout: NodeJS.Timeout | undefined;
+    let cancelTimeout: (() => void) | undefined;
     let socket: ProxySocket | undefined;
 
     const cleanup = (): void => {
-      if (timeout !== undefined) {
-        clearTimeout(timeout);
-        timeout = undefined;
-      }
+      cancelTimeout?.();
+      cancelTimeout = undefined;
       socket?.off("readable", onReadable);
       socket?.off("error", onError);
       socket?.off("end", onClosed);
@@ -203,10 +218,10 @@ export async function openProxyConnectTunnel(
       if (settled) return;
       const proxyConnect = options.proxyConnect;
       if (settled) return;
-      if (connectTimeoutMs !== undefined) {
-        timeout = setTimeout(() => {
+      if (connectTimeoutMs !== undefined && Number.isFinite(connectTimeoutMs)) {
+        cancelTimeout = scheduleConnectTimeout(connectTimeoutMs, () => {
           fail(new Error(`proxy CONNECT timed out after ${connectTimeoutMs}ms`));
-        }, connectTimeoutMs);
+        });
       }
       socket = connectToProxy(proxy, proxyTls, proxyConnect);
       if (settled) {

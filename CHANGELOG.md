@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor long CONNECT handshake deadlines without reducing them to a one-millisecond timer.
+
 - Omit proxy-supplied reason phrases from raw CONNECT and Node HTTPS handshake errors while preserving the HTTP status code.
 
 - A TLS proxy that closes before its handshake completes now rejects CONNECT without raising an uncaught socket error.
