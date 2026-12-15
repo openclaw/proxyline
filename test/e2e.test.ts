@@ -2778,6 +2778,21 @@ test("a trailing slash on an Undici origin preserves the forwarded request targe
     await observed.body.text();
     assert.equal(observed.headers["x-observed-marker"], "absent");
     assert.equal(reads, 2);
+
+    let calls = 0;
+    const failure = new Error("third header read");
+    const throwing = Object.freeze(Object.defineProperty({
+      origin: target.url + "/", path: "/inventory", method: "GET" as const,
+    }, "headers", {
+      enumerable: true,
+      get() {
+        assert.equal(this, throwing);
+        if (++calls === 3) throw failure;
+        return { "x-marker": "first read" };
+      },
+    }));
+    await assert.rejects(dispatcher.request(throwing), error => error === failure);
+    assert.equal(calls, 3);
   } finally {
     await dispatcher.destroy();
     handle.stop();

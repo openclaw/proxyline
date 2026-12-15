@@ -653,6 +653,24 @@ function normalizeUndiciDispatchOptions(
   return result;
 }
 
+// Undici reads headers before it copies the options and constructs the absolute-form target.
+// A view keeps those reads, their receiver, and property enumeration on the caller's object.
+function httpForwardOptions(options: Dispatcher.DispatchOptions): Dispatcher.DispatchOptions {
+  return new Proxy<Dispatcher.DispatchOptions>(Object.create(options), {
+    get(_target, key) {
+      const value = Reflect.get(options, key);
+      if (key !== "origin" || !(typeof value === "string" || value instanceof URL)) return value;
+      const raw = typeof value === "string" ? value : value.toString();
+      return /^https?:\/\/[^/?#]+\/$/i.test(raw) ? raw.slice(0, -1) : value;
+    },
+    ownKeys: () => Reflect.ownKeys(options),
+    getOwnPropertyDescriptor(_target, key) {
+      const field = Reflect.getOwnPropertyDescriptor(options, key);
+      return field && { ...field, configurable: true };
+    },
+  });
+}
+
 function reportClosedDispatchError(
   handler: Dispatcher.DispatchHandler,
   error: Error,
@@ -706,19 +724,7 @@ class RoutingDispatcher extends Dispatcher {
     }
     if (proxyUrl === "") return this.#directDispatcher.dispatch(normalizedOptions, handler);
     const dispatcher = this.#proxyDispatcher(proxyUrl);
-    const { origin } = normalizedOptions;
-    if (typeof origin === "string" || origin instanceof URL) {
-      const raw = typeof origin === "string" ? origin : origin.href;
-      if (/^https?:\/\/[^/?#]+\/$/i.test(raw) && Object.prototype.propertyIsEnumerable.call(normalizedOptions, "origin")) {
-        // ProxyAgent reads headers before spreading options, then prepends origin to the wire path.
-        const headers = normalizedOptions.headers;
-        const forwarded = { ...normalizedOptions, origin: raw.slice(0, -1) };
-        if (headers === undefined) delete forwarded.headers;
-        else forwarded.headers = headers;
-        return dispatcher.dispatch(forwarded, handler);
-      }
-    }
-    return dispatcher.dispatch(normalizedOptions, handler);
+    return dispatcher.dispatch(url?.startsWith("http:") ? httpForwardOptions(normalizedOptions) : normalizedOptions, handler);
   }
 
   public override close(callback: () => void): void;
