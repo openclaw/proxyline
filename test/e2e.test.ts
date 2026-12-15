@@ -3213,10 +3213,11 @@ test("an HTTPS proxy can open HTTP/2 CONNECT streams to the destination", { time
     await once(origin, "listening");
     const port = (origin.address() as AddressInfo).port;
     const authority = "127.0.0.1:" + port;
-    let tunnels = 0;
+    const tunnels: string[] = [];
     const expectedAuthorization = `Basic ${Buffer.from("user:example").toString("base64")}`;
     peer.on("stream", (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
-      if (headers[":method"] !== "CONNECT" || headers[":authority"] !== authority) {
+      const targetAuthority = headers[":authority"];
+      if (headers[":method"] !== "CONNECT" || (targetAuthority !== authority && targetAuthority !== "localhost:443")) {
         stream.respond({ ":status": 400 });
         stream.end();
         return;
@@ -3226,7 +3227,7 @@ test("an HTTPS proxy can open HTTP/2 CONNECT streams to the destination", { time
         stream.end();
         return;
       }
-      tunnels++;
+      tunnels.push(targetAuthority);
       const target = net.connect(port, "127.0.0.1", () => {
         stream.respond({ ":status": 200 });
         stream.pipe(target);
@@ -3253,12 +3254,14 @@ test("an HTTPS proxy can open HTTP/2 CONNECT streams to the destination", { time
         assert.equal(await fetched.text(), allowH2 ? "2.0" : "1.1");
         const dispatched = await dispatcher.request({ origin: originUrl, path: "/", method: "GET", signal });
         assert.equal(await dispatched.body.text(), allowH2 ? "2.0" : "1.1");
+        const defaultPort = await dispatcher.request({ origin: "https://localhost", path: "/", method: "GET", signal });
+        assert.equal(await defaultPort.body.text(), allowH2 ? "2.0" : "1.1");
       } finally {
         await dispatcher.destroy();
         handle.stop();
       }
     }
-    assert.equal(tunnels, 4);
+    assert.deepEqual(tunnels, [authority, authority, "localhost:443", authority, authority, "localhost:443"]);
   } finally {
     tls.setDefaultCACertificates(trusted);
     for (const socket of sockets) socket.destroy();

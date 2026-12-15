@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include the destination port in HTTP/2 CONNECT requests to HTTPS proxies when the destination uses its default port.
+
 - Preserve Undici handler receivers without reading callback names or lengths during dispatch.
 
 - Notify remaining queued dispatcher requests when another request’s cleanup listener throws.

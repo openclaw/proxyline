@@ -647,15 +647,16 @@ class TunnelEndpointPool extends RoutingPool {
   }
 }
 
-// Undici adds the legacy proxy-connection hint before the HTTPS proxy negotiates ALPN.
+// Undici selects HTTP/2 :authority from Host, and adds an HTTP/1-only hint before ALPN.
 class ProxyConnectPool extends TunnelEndpointPool {
   public override dispatch(
     options: Dispatcher.DispatchOptions,
     handler: Dispatcher.DispatchHandler,
   ): boolean {
     const headers = options.headers;
-    if (options.method === "CONNECT" && isObjectRecord(headers) && headers["proxy-connection"] === "keep-alive") {
-      const { "proxy-connection": _hint, ...tunnelHeaders } = headers;
+    if (options.method === "CONNECT" && isObjectRecord(headers)) {
+      const tunnelHeaders = { ...headers, host: options.path };
+      if (headers["proxy-connection"] === "keep-alive") Reflect.deleteProperty(tunnelHeaders, "proxy-connection");
       return super.dispatch({ ...options, headers: tunnelHeaders }, handler);
     }
     return super.dispatch(options, handler);
