@@ -519,6 +519,21 @@ class RoutingPool extends UndiciPool {
   }
 }
 
+// Undici adds the legacy proxy-connection hint before the HTTPS proxy negotiates ALPN.
+class ProxyConnectPool extends RoutingPool {
+  public override dispatch(
+    options: Dispatcher.DispatchOptions,
+    handler: Dispatcher.DispatchHandler,
+  ): boolean {
+    const headers = options.headers;
+    if (options.method === "CONNECT" && isObjectRecord(headers) && headers["proxy-connection"] === "keep-alive") {
+      const { "proxy-connection": _hint, ...tunnelHeaders } = headers;
+      return super.dispatch({ ...options, headers: tunnelHeaders }, handler);
+    }
+    return super.dispatch(options, handler);
+  }
+}
+
 // Store the promise before a child can call back into its owner's destroy().
 class DispatcherDestruction {
   #result: Promise<void> | undefined;
@@ -569,6 +584,7 @@ class DirectAgent extends UndiciAgent {
 }
 
 function createProxyClientFactory(
+  Pool: typeof RoutingPool,
   pools: Set<UndiciPool>,
   defaults?: ProxylineUndiciOptions,
 ): UndiciProxyClientFactory {
@@ -577,7 +593,7 @@ function createProxyClientFactory(
     const clientOptions = isObjectRecord(options)
       ? { ...options, connect: stripIpServernameFromConnect(options.connect) }
       : options;
-    return new RoutingPool(
+    return new Pool(
       origin,
       {
         ...(headersTimeout === undefined ? {} : { headersTimeout }),
@@ -611,8 +627,8 @@ function createUndiciProxyAgent(
     uri: proxyUrl,
     ...(token === undefined ? {} : { token }),
     // Application timeouts belong to the request pool. The CONNECT exchange has its own lifetime.
-    clientFactory: createProxyClientFactory(pools),
-    factory: createProxyClientFactory(pools, options.undici),
+    clientFactory: createProxyClientFactory(endpoint.protocol === "https:" ? ProxyConnectPool : RoutingPool, pools),
+    factory: createProxyClientFactory(RoutingPool, pools, options.undici),
     ...(proxyTls !== undefined ? { proxyTls } : {}),
   } as ConstructorParameters<typeof UndiciProxyAgent>[0]);
 }

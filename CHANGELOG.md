@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow managed Fetch and Undici dispatchers to open CONNECT tunnels through HTTPS proxies that negotiate HTTP/2.
+
 - Preserve buffered Request bodies across redirects when using managed Fetch.
 
 - Release tracked Undici pools when callers destroy them directly, and preserve native shutdown completion values.

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { withProxyEnv } from "./support/proxy-env.js";
 import { once } from "node:events";
 import http from "node:http";
+import http2 from "node:http2";
 import https from "node:https";
 import net, { type AddressInfo } from "node:net";
 import { Duplex } from "node:stream";
@@ -2838,6 +2839,83 @@ test("managed mode bypass policy sends matching node and undici traffic direct",
   } finally {
     proxy.stop();
     await lab.close();
+  }
+});
+
+test("an HTTPS proxy can open HTTP/2 CONNECT streams to the destination", { timeout: 12_000 }, async () => {
+  const cert = await createProxyTestCertificate({ dnsNames: ["localhost"], ipAddresses: ["127.0.0.1"] });
+  const trusted = tls.getCACertificates("default");
+  const sessions = new Set<http2.ServerHttp2Session>();
+  const sockets = new Set<net.Socket>();
+  const origin = http2.createSecureServer(
+    { key: cert.privateKey, cert: cert.certificate, allowHTTP1: true },
+    (req, res) => { res.end(req.httpVersion); },
+  );
+  const peer = http2.createSecureServer({ key: cert.privateKey, cert: cert.certificate });
+  for (const server of [origin, peer]) {
+    server.on("session", session => {
+      sessions.add(session);
+      session.once("close", () => sessions.delete(session));
+    });
+  }
+  try {
+    tls.setDefaultCACertificates([...trusted, cert.certificate]);
+    origin.listen(0, "127.0.0.1");
+    await once(origin, "listening");
+    const port = (origin.address() as AddressInfo).port;
+    const authority = "127.0.0.1:" + port;
+    let tunnels = 0;
+    const expectedAuthorization = `Basic ${Buffer.from("user:example").toString("base64")}`;
+    peer.on("stream", (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
+      if (headers[":method"] !== "CONNECT" || headers[":authority"] !== authority) {
+        stream.respond({ ":status": 400 });
+        stream.end();
+        return;
+      }
+      if (headers["proxy-authorization"] !== expectedAuthorization) {
+        stream.respond({ ":status": 407 });
+        stream.end();
+        return;
+      }
+      tunnels++;
+      const target = net.connect(port, "127.0.0.1", () => {
+        stream.respond({ ":status": 200 });
+        stream.pipe(target);
+        target.pipe(stream);
+      });
+      sockets.add(target);
+      target.on("error", () => stream.destroy());
+      stream.on("error", () => target.destroy());
+      stream.once("close", () => target.destroy());
+      target.once("close", () => sockets.delete(target));
+    });
+    peer.listen(0, "127.0.0.1");
+    await once(peer, "listening");
+    const proxyUrl = "https://user:example@127.0.0.1:" + (peer.address() as AddressInfo).port;
+    for (const allowH2 of [false, true]) {
+      const handle = installGlobalProxy({
+        mode: "managed", proxyUrl, proxyTls: { ca: cert.certificate }, undici: { allowH2 },
+      });
+      const dispatcher = handle.createUndiciDispatcher();
+      try {
+        const originUrl = "https://" + authority;
+        const signal = AbortSignal.timeout(3_000);
+        const fetched = await globalThis.fetch(originUrl, { signal });
+        assert.equal(await fetched.text(), allowH2 ? "2.0" : "1.1");
+        const dispatched = await dispatcher.request({ origin: originUrl, path: "/", method: "GET", signal });
+        assert.equal(await dispatched.body.text(), allowH2 ? "2.0" : "1.1");
+      } finally {
+        await dispatcher.destroy();
+        handle.stop();
+      }
+    }
+    assert.equal(tunnels, 4);
+  } finally {
+    tls.setDefaultCACertificates(trusted);
+    for (const socket of sockets) socket.destroy();
+    for (const session of sessions) session.destroy();
+    await Promise.all([origin, peer].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+    await cert.cleanup();
   }
 });
 
