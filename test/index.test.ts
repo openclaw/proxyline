@@ -680,6 +680,26 @@ test("ambient mode explains unsupported URL schemes as not configured", () => {
   }
 });
 
+test("port-qualified NO_PROXY entries match only the effective destination port", () => {
+  for (const [scheme, defaultPort] of [["http", 80], ["https", 443], ["ws", 80], ["wss", 443]] as const) {
+    for (const host of ["example.test", "[::1]"]) {
+      for (const exempt of [0, defaultPort, 8080]) {
+        withProxyEnv({ ALL_PROXY: "http://proxy.test", NO_PROXY: `${host}:${exempt}` }, () => {
+          const handle = installProxyline({ mode: "ambient" });
+          try {
+            for (const port of ["", ":0", ":" + defaultPort, ":8080"]) {
+              const matches = (port ? Number(port.slice(1)) : defaultPort) === exempt;
+              assert.equal(handle.explain(`${scheme}://${host}${port}`).kind, matches ? "direct" : "proxied");
+            }
+          } finally {
+            handle.stop();
+          }
+        });
+      }
+    }
+  }
+});
+
 test("ambient mode suffix no-proxy entries also match the root host", () => {
   for (const noProxy of [".corp.example", "*.corp.example"]) {
     const proxy = withProxyEnv(

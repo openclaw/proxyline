@@ -100,14 +100,14 @@ function matchesNoProxy(url: URL, env: ProxyEnvSnapshot): boolean {
   }
 
   const hostname = normalizeNoProxyHost(url.hostname);
-  const port = Number.parseInt(url.port, 10) || defaultPort(url.protocol);
+  const port = url.port === "" ? defaultPort(url.protocol) : Number(url.port);
   for (const rawEntry of rawNoProxy.split(/[,\s]/)) {
     if (!rawEntry) {
       continue;
     }
     const { host: parsedHost, port: entryPort } = parseNoProxyEntry(rawEntry);
     let entryHost = normalizeNoProxyHost(parsedHost);
-    if (entryPort && entryPort !== port) {
+    if (entryPort !== undefined && entryPort !== port) {
       continue;
     }
 
@@ -145,12 +145,12 @@ function normalizeNoProxyHost(hostname: string): string {
     : normalized;
 }
 
-function parseNoProxyEntry(entry: string): { host: string; port: number } {
+function parseNoProxyEntry(entry: string): { host: string; port?: number } {
   const bracketedIpv6 = entry.match(/^\[([^\]]+)\](?::(\d+))?$/);
   if (bracketedIpv6) {
     return {
       host: bracketedIpv6[1] ?? "",
-      port: bracketedIpv6[2] ? Number.parseInt(bracketedIpv6[2], 10) : 0,
+      ...(bracketedIpv6[2] !== undefined ? { port: Number(bracketedIpv6[2]) } : {}),
     };
   }
 
@@ -166,7 +166,7 @@ function parseNoProxyEntry(entry: string): { host: string; port: number } {
     }
   }
 
-  return { host: entry, port: 0 };
+  return { host: entry };
 }
 
 function proxyEnvKeyForProtocol(protocol: string): LowerProxyEnvKey | undefined {
