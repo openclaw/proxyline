@@ -184,18 +184,17 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
     const agent = createAgent(options);
     options.agent = agent;
     delete options.createConnection;
-    if (url !== undefined) {
-      const request = originalMethod(url, options, callback as (res: http.IncomingMessage) => void);
-      request.once("close", () => {
-        agent.destroy();
-      });
+    try {
+      const listener = callback as (res: http.IncomingMessage) => void;
+      const request = url === undefined
+        ? originalMethod(options, listener)
+        : originalMethod(url, options, listener);
+      request.once("close", () => agent.destroy());
       return request;
-    }
-    const request = originalMethod(options, callback as (res: http.IncomingMessage) => void);
-    request.once("close", () => {
+    } catch (error) {
       agent.destroy();
-    });
-    return request;
+      throw error;
+    }
   }) as TMethod;
 }
 

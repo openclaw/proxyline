@@ -209,6 +209,16 @@ test("managed mode withBypass preserves promise-like callback results", async ()
   }
 });
 
+test("synchronous request construction failures release the per-request agent", () => {
+  const error = new Error("request construction failed");
+  const agent = new http.Agent();
+  let destroyed = false;
+  agent.destroy = () => { destroyed = true; };
+  const method = bindNodeHttpMethod((() => { throw error; }) as typeof http.request, () => agent);
+  assert.throws(() => method("http://example.test"), e => e === error);
+  assert.equal(destroyed, true);
+});
+
 test("node HTTPS method patch uses option host overrides for destination SNI", () => {
   let captured: Record<string, unknown> | undefined;
   const request = {
