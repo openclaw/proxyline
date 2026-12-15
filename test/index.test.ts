@@ -947,9 +947,16 @@ test("Undici preparation failures release the request signal and notify the hand
       },
     }), false);
     assert.equal(calls, 1);
-    const legacy = { onError(error: Error) { assert.equal(error, failure); calls++; } };
-    assert.equal(dispatcher.dispatch(options, legacy as Dispatcher.DispatchHandler), false);
+    let getterReads = 0;
+    const legacy = {
+      get onResponseError() { getterReads++; return null; },
+      onError(error: Error) { assert.equal(this, legacy); assert.equal(error, failure); calls++; },
+    };
+    assert.equal(dispatcher.dispatch(options, legacy as unknown as Dispatcher.DispatchHandler), false);
     assert.equal(calls, 2);
+    assert.equal(getterReads, 1);
+    const invalid = { onResponseError: false, onError: 0 } as unknown as Dispatcher.DispatchHandler;
+    assert.throws(() => dispatcher.dispatch(options, invalid), error => error === failure);
     assert.throws(() => dispatcher.dispatch(options, {}), error => error === failure);
     const callbackError = new Error("handler fixture");
     assert.throws(() => dispatcher.dispatch(options, {

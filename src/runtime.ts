@@ -679,12 +679,14 @@ function reportDispatchError(
   error: unknown,
 ): boolean {
   const compatibleHandler = handler as CompatibleDispatchHandler;
-  if (compatibleHandler.onResponseError !== undefined) {
-    compatibleHandler.onResponseError(null, error);
+  const modern = compatibleHandler?.onResponseError;
+  if (typeof modern === "function") {
+    Reflect.apply(modern, handler, [null, error]);
     return false;
   }
-  if (compatibleHandler.onError !== undefined) {
-    compatibleHandler.onError(error);
+  const legacy = compatibleHandler?.onError;
+  if (typeof legacy === "function") {
+    Reflect.apply(legacy, handler, [error]);
     return false;
   }
   throw error;
