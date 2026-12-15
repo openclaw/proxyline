@@ -164,7 +164,7 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
   owner?: NodeRequestOwner,
 ): TMethod {
   return ((...args: unknown[]) => {
-    if (owner?.closed) return Reflect.apply(originalMethod, undefined, args);
+    if (owner?.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
     let url: string | URL | undefined;
     let options: NodeHttpRequestOptions;
     let callback: unknown;

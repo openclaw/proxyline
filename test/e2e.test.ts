@@ -806,6 +806,19 @@ test("node CONNECT agent clears pending timeouts when req.setTimeout disables th
   });
 });
 
+test("a captured request wrapper refuses traffic after replacement", async () => {
+  const lab = await startProxyLab();
+  const original = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const get = http.get;
+  const callerAgent = new http.Agent();
+  const replacement = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl, ifActive: "replace" });
+  try {
+    assert.throws(() => get(lab.targetUrl + "/denied", { agent: callerAgent }), { code: "RUNTIME_STOPPED" });
+    assert.equal(lab.events.length, 0);
+    assert.equal((await readHttp(lab.targetUrl + "/denied", callerAgent)).status, 403);
+  } finally { callerAgent.destroy(); replacement.stop(); original.stop(); await lab.close(); }
+});
+
 test("stopping an installation closes a stalled CONNECT from a patched HTTPS request", async () => {
   await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
     const handle = installGlobalProxy({ mode: "managed", proxyUrl });
