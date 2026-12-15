@@ -344,6 +344,20 @@ test("managed mode reuses compatible active runtime and replaces on request", ()
   }
 });
 
+test("an unreadable replacement CA leaves the active handle installed", () => {
+  const config = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  const handle = installGlobalProxy(config);
+  const installedRequest = http.request;
+  try {
+    assert.throws(() => installGlobalProxy({ ...config, ifActive: "replace",
+      proxyTls: { caFile: "missing-proxyline-test-ca.pem" } }), { code: "ENOENT" });
+    assert.equal(http.request, installedRequest);
+    assert.equal(installGlobalProxy({ ...config, ifActive: "reuse-compatible" }), handle);
+  } finally {
+    handle.stop();
+  }
+});
+
 test("throwing onEvent still yields a stoppable handle and allows replace", () => {
   const handle = installGlobalProxy({
     mode: "managed",

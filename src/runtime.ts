@@ -798,6 +798,10 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
 
   const activePolicy = options.ifActive ?? "error";
+  if (activeRuntime !== undefined && activePolicy === "error") {
+    throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
+  }
+  const proxyCa = resolveProxyTlsCa(options.proxyTls);
   if (activeRuntime !== undefined) {
     if (activePolicy === "replace") {
       activeHandle?.stop();
@@ -807,7 +811,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       activeRuntime.mode === options.mode &&
       activeRuntime.proxyUrl === proxyUrl?.href &&
       proxyEnvSnapshotKey(activeRuntime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
-      activeRuntime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
+      activeRuntime.proxyCa === proxyCa &&
       activeRuntime.bypassPolicy === options.bypassPolicy &&
       JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(options.undici ?? {})
     ) {
@@ -821,7 +825,6 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   }
 
   let stopped = false;
-  const proxyCa = resolveProxyTlsCa(options.proxyTls);
   const dynamicBypasses = createDynamicBypassRegistry();
   const resolver =
     proxyUrl !== undefined

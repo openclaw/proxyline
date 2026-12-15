@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read replacement CA configuration before stopping an active runtime.
+
 - Keep dispatcher children reachable while closing so destruction can interrupt in-flight work.
 
 - Keep explicit port zero in the Node HTTP forward target and bypass decision.
