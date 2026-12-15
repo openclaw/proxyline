@@ -703,6 +703,10 @@ function dispatchToProxy(target: UndiciProxyAgent, options: Dispatcher.DispatchO
       const value = Reflect.get(handler, key);
       return typeof value === "function" ? Function.prototype.bind.call(value, handler) : value;
     },
+    set(_target, key, value) {
+      delegated = true;
+      return Reflect.set(handler, key, value, handler);
+    },
   });
   try {
     return target.dispatch(options, downstream);

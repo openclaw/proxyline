@@ -2742,6 +2742,29 @@ test("managed global fetch keeps proxy routing after global dispatcher replaceme
   }
 });
 
+test("forwarded HTTP requests reject the proxy's 407 response", async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    assert.equal(req.url, "http://origin.test/resource");
+    res.writeHead(407).end("denied");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    await assert.rejects(dispatcher.request({ origin: "http://origin.test", path: "/resource", method: "GET" }),
+      { code: "UND_ERR_INVALID_ARG" });
+    assert.equal(requests, 1);
+  } finally {
+    await dispatcher.destroy();
+    handle.stop();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test("a trailing slash on an Undici origin preserves the forwarded request target", async () => {
   const listen = async (name: string) => {
     const server = http.createServer((req, res) => {
