@@ -153,12 +153,13 @@ async function readProxyTunnel(socket: net.Socket, target: URL): Promise<string>
 
 async function withConnectRecorder<T>(
   run: (proxyUrl: string, authorities: string[]) => Promise<T>,
+  statusLine = "HTTP/1.1 403 Forbidden",
 ): Promise<T> {
   const authorities: string[] = [];
   const proxy = http.createServer();
   proxy.on("connect", (req, socket) => {
     authorities.push(req.url ?? "");
-    socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    socket.end(statusLine + "\r\n\r\n");
   });
   proxy.listen(0, "127.0.0.1");
   await once(proxy, "listening");
@@ -2757,6 +2758,23 @@ for (const consumption of ["data events", "async iteration"] as const) {
     }
   });
 }
+
+test("CONNECT helpers reject malformed success status codes", async () => {
+  for (const status of ["200-INVALID", "200.1", "200/invalid"]) {
+    await withConnectRecorder(async (proxyUrl) => {
+      await assert.rejects(openProxyConnectTunnel({ proxyUrl, targetHost: "target.test", targetPort: 443 }),
+        { code: "CONNECT_FAILED" });
+      const handle = installGlobalProxy({ mode: "managed", proxyUrl });
+      try {
+        await assert.rejects(new Promise((_, reject) => {
+          https.get("https://target.test/", () => reject(new Error("unexpected response"))).on("error", reject);
+        }), { code: "CONNECT_FAILED" });
+      } finally {
+        handle.stop();
+      }
+    }, "HTTP/1.1 " + status);
+  }
+});
 
 test("CONNECT helper rejects non-2xx proxy responses", async () => {
   await withConnectRecorder(async (proxyUrl) => {

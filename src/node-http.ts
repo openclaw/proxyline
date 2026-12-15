@@ -8,7 +8,7 @@ import {
   resolveAmbientProxyForUrl,
   type ProxyEnvSnapshot,
 } from "./env.js";
-import { formatConnectAuthority, resolveProxyConnectTimeoutMs } from "./connect.js";
+import { formatConnectAuthority, isSuccessfulConnectStatus, MAX_CONNECT_RESPONSE_HEADER_BYTES, resolveProxyConnectTimeoutMs } from "./connect.js";
 import { connectToProxy, type ProxyConnectOptions } from "./proxy-socket.js";
 import { ProxylineError, resolveProxyAuthorization, type ProxylineTlsOptions } from "./shared.js";
 import type { ProxylineSurface, ProxyResolver } from "./types.js";
@@ -60,7 +60,6 @@ type NodeProxyAgentOptions = NodeAgentOptions & {
   resolveProxyConnectOptions?: ResolveProxyConnectOptions;
 };
 
-const MAX_CONNECT_RESPONSE_HEADER_BYTES = 16 * 1024;
 const INVALID_PROXY_TARGET_HOST_DELIMITER_PATTERN = /[/:?#@\\]/;
 const INVALID_PROXY_TARGET_HOST_CONTROL_PATTERN = /[\u0000-\u0020\u007f]/;
 const nodeAgentDefaultPorts = new WeakMap<object, number>();
@@ -770,7 +769,7 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
         return;
       }
       const statusLine = responseBuffer.subarray(0, bodyOffset).toString("latin1").split("\r\n", 1)[0] ?? "";
-      if (!/^HTTP\/1\.[01] 2\d\d\b/.test(statusLine)) {
+      if (!isSuccessfulConnectStatus(statusLine)) {
         fail(new ProxylineError("CONNECT_FAILED", statusLine || "proxy returned an invalid CONNECT response"));
         return;
       }

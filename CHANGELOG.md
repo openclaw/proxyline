@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject malformed success status codes in both CONNECT handshake paths.
+
 - Send password-only proxy credentials consistently through fetch and Node HTTP.
 
 - Honor explicit port zero in NO_PROXY destinations and exemptions.

@@ -33,7 +33,11 @@ export function resolveProxyConnectTimeoutMs(timeoutMs: number | undefined): num
   return timeoutMs > 0 ? Math.trunc(timeoutMs) : undefined;
 }
 
-const MAX_CONNECT_RESPONSE_HEADER_BYTES = 16 * 1024;
+export const MAX_CONNECT_RESPONSE_HEADER_BYTES = 16 * 1024;
+
+export function isSuccessfulConnectStatus(statusLine: string): boolean {
+  return /^HTTP\/1\.[01] 2\d\d(?: |$)/.test(statusLine);
+}
 const INVALID_CONNECT_AUTHORITY_PATTERN = /[\u0000-\u0020\u007f]/;
 const INVALID_CONNECT_HOST_DELIMITER_PATTERN = /[/:?#@\\]/;
 
@@ -169,7 +173,7 @@ export async function openProxyConnectTunnel(
       }
       const responseHeader = responseBuffer.subarray(0, bodyOffset).toString("latin1");
       const statusLine = responseHeader.split("\r\n", 1)[0] ?? "";
-      if (!/^HTTP\/1\.[01] 2\d\d\b/.test(statusLine)) {
+      if (!isSuccessfulConnectStatus(statusLine)) {
         fail(new Error(statusLine || "proxy returned an invalid CONNECT response"));
         return;
       }
