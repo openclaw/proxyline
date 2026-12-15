@@ -142,10 +142,10 @@ function isFetchRequestLike(value: unknown): value is FetchRequestLike {
   );
 }
 
-async function createProxylineRequestFromRequestLike(
+function createProxylineRequestFromRequestLike(
   request: FetchRequestLike,
   options: { includeBody: boolean; preserveDispatcher: boolean },
-): Promise<globalThis.Request> {
+): globalThis.Request {
   const init: ProxylineRequestInit = {
     headers: request.headers,
     method: request.method,
@@ -208,7 +208,7 @@ const proxylineFetch: typeof globalThis.fetch = async (input, init) => {
   // Web IDL reads body once. Both null and undefined inherit the input Request's body.
   const body = convert ? init?.body : undefined;
   const normalizedInput = convert
-    ? await createProxylineRequestFromRequestLike(input, {
+    ? createProxylineRequestFromRequestLike(input, {
         includeBody: body == null,
         preserveDispatcher: dispatcher === undefined,
       })

@@ -276,10 +276,23 @@ test("nullish fetch init bodies inherit a preinstall POST body", async () => {
     for (const body of [null, undefined, "replacement"]) {
       const request = new RequestBeforeInstall(lab.targetUrl + "/echo", { method: "POST", body: "original" });
       let reads = 0;
-      const init = Object.create({ get body() { reads++; return body; } });
+      let phase = "original";
+      let headerPhase: string | undefined;
+      const init = Object.create({
+        get body() {
+          reads++;
+          queueMicrotask(() => { phase = "changed"; });
+          return body;
+        },
+        get headers() {
+          headerPhase = phase;
+          return {};
+        },
+      });
       const response = await globalThis.fetch(request, init);
       assert.equal(await response.text(), body ?? "original");
       assert.equal(reads, 1);
+      assert.equal(headerPhase, "original");
     }
   } finally {
     handle.stop();
