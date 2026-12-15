@@ -2352,6 +2352,33 @@ test("managed mode preserves caller-provided HTTPS agent TLS options while forci
   }
 });
 
+test("destroy interrupts proxy children draining during close", { timeout: 5000 }, async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.write("partial");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address() as AddressInfo;
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: `http://127.0.0.1:${address.port}` });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    const watchdog = AbortSignal.timeout(4000);
+    const response = await fetch("http://origin.test/", { dispatcher, signal: watchdog });
+    const body = response.text();
+    const closed = dispatcher.close();
+    assert.equal(dispatcher.close(), closed);
+    const rejected = assert.rejects(body);
+    await dispatcher.destroy();
+    await Promise.all([closed, rejected]);
+    assert.equal(watchdog.aborted, false);
+  } finally {
+    handle.stop();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test("managed mode routes undici fetch through the lab proxy", async () => {
   const lab = await startProxyLab();
   const proxy = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });

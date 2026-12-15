@@ -467,6 +467,24 @@ test("managed undici helper close and destroy callbacks mark dispatchers closed"
   }
 });
 
+test("dispatch stops when the bypass callback destroys its dispatcher", async () => {
+  const cause = new Error("policy stopped dispatcher");
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://127.0.0.1:9",
+    bypassPolicy: () => { void dispatcher.destroy(cause); return false; },
+  });
+  const dispatcher = handle.createUndiciDispatcher();
+  try {
+    let observed: Error | undefined;
+    assert.equal(dispatcher.dispatch(dispatchOptions, closedDispatchHandler(error => { observed = error; })), false);
+    assert.equal(observed, cause);
+    await dispatcher.destroy();
+  } finally {
+    handle.stop();
+  }
+});
+
 test("ambient mode can be inactive and explain direct routing", () => {
   const proxy = installProxyline({ mode: "ambient" });
 

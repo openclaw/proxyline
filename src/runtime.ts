@@ -469,14 +469,36 @@ const checkProxyServerIdentity: typeof tls.checkServerIdentity = (hostname, cert
   return tls.checkServerIdentity(normalizedHostname, certificate);
 };
 
-function createProxyClientFactory(): UndiciProxyClientFactory {
+// Undici's Agent removes pools from its origin map when a graceful close begins.
+class RoutingPool extends UndiciPool {
+  readonly #draining: Set<UndiciPool>;
+
+  public constructor(origin: string | URL, options: UndiciPool.Options, draining: Set<UndiciPool>) {
+    super(origin, options);
+    this.#draining = draining;
+  }
+
+  public override close(): Promise<void>;
+  public override close(callback: () => void): void;
+  public override close(callback?: () => void): Promise<void> | void {
+    this.#draining.add(this);
+    const closing = new Promise<void>((resolve, reject) => {
+      super.close((error?: Error | null) => error ? reject(error) : resolve());
+    }).finally(() => this.#draining.delete(this));
+    if (callback === undefined) return closing;
+    closing.then(callback, callback);
+  }
+}
+
+function createProxyClientFactory(draining: Set<UndiciPool>): UndiciProxyClientFactory {
   return (origin: URL, options: object): Dispatcher => {
     const clientOptions = isObjectRecord(options)
       ? { ...options, connect: stripIpServernameFromConnect(options.connect) }
       : options;
-    return new UndiciPool(
+    return new RoutingPool(
       origin,
-      clientOptions as ConstructorParameters<typeof UndiciPool>[1],
+      clientOptions as UndiciPool.Options,
+      draining,
     );
   };
 }
@@ -484,6 +506,7 @@ function createProxyClientFactory(): UndiciProxyClientFactory {
 function createUndiciProxyAgent(
   proxyUrl: string,
   options: UndiciDispatcherOptions,
+  draining: Set<UndiciPool>,
 ): UndiciProxyAgent {
   const endpoint = new URL(proxyUrl);
   const token = resolveProxyAuthorization(endpoint);
@@ -495,7 +518,7 @@ function createUndiciProxyAgent(
           ...(net.isIP(proxyHostname) === 6 ? { checkServerIdentity: checkProxyServerIdentity } : {}),
         }
       : undefined;
-  const dispatcherFactory = createProxyClientFactory();
+  const dispatcherFactory = createProxyClientFactory(draining);
   return new UndiciProxyAgent({
     ...resolveUndiciBaseOptions(options.undici),
     uri: proxyUrl,
@@ -539,15 +562,21 @@ class RoutingDispatcher extends Dispatcher {
   public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
   readonly #directDispatcher: UndiciAgent;
   readonly #dispatcherOptions: UndiciDispatcherOptions;
+  readonly #draining = new Set<UndiciPool>();
   readonly #proxyDispatchers = new Map<string, UndiciProxyAgent>();
   readonly #resolver: ProxyResolver;
   #closedError: Error | undefined;
+  #closing: Promise<void> | undefined;
+  #destroying: Promise<void> | undefined;
 
   public constructor(resolver: ProxyResolver, dispatcherOptions: UndiciDispatcherOptions) {
     super();
     this.#resolver = resolver;
     this.#dispatcherOptions = dispatcherOptions;
-    this.#directDispatcher = createUndiciAgent(dispatcherOptions.undici);
+    this.#directDispatcher = new UndiciAgent({
+      ...resolveUndiciBaseOptions(dispatcherOptions.undici),
+      factory: (origin, options) => new RoutingPool(origin, options, this.#draining),
+    });
   }
 
   public override dispatch(
@@ -560,6 +589,10 @@ class RoutingDispatcher extends Dispatcher {
     const normalizedOptions = normalizeUndiciDispatchOptions(options);
     const url = resolveUndiciDispatchUrl(normalizedOptions);
     const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici");
+    // A bypass callback may synchronously close the dispatcher.
+    if (this.#closedError !== undefined) {
+      return reportClosedDispatchError(handler, this.#closedError);
+    }
     const dispatcher = proxyUrl === "" ? this.#directDispatcher : this.#proxyDispatcher(proxyUrl);
     return dispatcher.dispatch(normalizedOptions, handler);
   }
@@ -567,7 +600,7 @@ class RoutingDispatcher extends Dispatcher {
   public override close(callback: () => void): void;
   public override close(): Promise<void>;
   public override close(callback?: () => void): Promise<void> | void {
-    const closing = this.#closeAll();
+    const closing = this.#closing ??= this.#closeAll();
     if (callback === undefined) {
       return closing;
     }
@@ -584,7 +617,7 @@ class RoutingDispatcher extends Dispatcher {
   ): Promise<void> | void {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const destroyCallback = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    const destroying = this.#destroyAll(error);
+    const destroying = this.#destroying ??= this.#destroyAll(error);
     if (destroyCallback === undefined) {
       return destroying;
     }
@@ -596,7 +629,7 @@ class RoutingDispatcher extends Dispatcher {
     if (existing !== undefined) {
       return existing;
     }
-    const dispatcher = createUndiciProxyAgent(proxyUrl, this.#dispatcherOptions);
+    const dispatcher = createUndiciProxyAgent(proxyUrl, this.#dispatcherOptions, this.#draining);
     this.#proxyDispatchers.set(proxyUrl, dispatcher);
     return dispatcher;
   }
@@ -604,21 +637,22 @@ class RoutingDispatcher extends Dispatcher {
   async #closeAll(): Promise<void> {
     this.#closedError ??= new undiciErrors.ClientClosedError();
     const proxyDispatchers = [...this.#proxyDispatchers.values()];
-    this.#proxyDispatchers.clear();
     await Promise.all([
       this.#directDispatcher.close(),
       ...proxyDispatchers.map((dispatcher) => dispatcher.close()),
     ]);
+    this.#proxyDispatchers.clear();
   }
 
   async #destroyAll(error: Error | null): Promise<void> {
     this.#closedError ??= error ?? new undiciErrors.ClientDestroyedError();
     const proxyDispatchers = [...this.#proxyDispatchers.values()];
-    this.#proxyDispatchers.clear();
     await Promise.all([
+      ...Array.from(this.#draining, pool => pool.destroy(error)),
       this.#directDispatcher.destroy(error),
       ...proxyDispatchers.map((dispatcher) => dispatcher.destroy(error)),
     ]);
+    this.#proxyDispatchers.clear();
   }
 }
 

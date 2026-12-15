@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep dispatcher children reachable while closing so destruction can interrupt in-flight work.
+
 - Keep explicit port zero in the Node HTTP forward target and bypass decision.
 
 - Keep the original POST body when fetch receives a Request and a null or undefined body override.
