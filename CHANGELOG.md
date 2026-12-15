@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send password-only proxy credentials consistently through fetch and Node HTTP.
+
 - Honor explicit port zero in NO_PROXY destinations and exemptions.
 
 - Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.

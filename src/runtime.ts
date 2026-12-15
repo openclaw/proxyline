@@ -38,6 +38,7 @@ import {
   ProxylineError,
   redactProxyUrl,
   resolveProxyTlsCa,
+  resolveProxyAuthorization,
 } from "./shared.js";
 import type {
   ProxylineBypassRegistration,
@@ -521,7 +522,9 @@ function createUndiciProxyAgent(
   proxyUrl: string,
   options: UndiciDispatcherOptions,
 ): UndiciProxyAgent {
-  const proxyHostname = new URL(proxyUrl).hostname.replace(/^\[|\]$/g, "");
+  const endpoint = new URL(proxyUrl);
+  const token = resolveProxyAuthorization(endpoint);
+  const proxyHostname = endpoint.hostname.replace(/^\[|\]$/g, "");
   const proxyTls =
     options.proxyCa !== undefined || net.isIP(proxyHostname) === 6
       ? {
@@ -533,6 +536,7 @@ function createUndiciProxyAgent(
   return new UndiciProxyAgent({
     ...resolveUndiciBaseOptions(options.undici),
     uri: proxyUrl,
+    ...(token === undefined ? {} : { token }),
     clientFactory: dispatcherFactory,
     factory: dispatcherFactory,
     ...(proxyTls !== undefined ? { proxyTls } : {}),

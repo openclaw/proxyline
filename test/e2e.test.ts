@@ -1960,6 +1960,23 @@ test("ambient mode forwards standard proxy authorization from env proxy URL cred
   }
 });
 
+test("fetch and Node send the same password-only proxy authorization", async () => {
+  const lab = await startProxyLab({ requiredProxyAuthorization: "Basic " + Buffer.from(":p@ss").toString("base64") });
+  const endpoint = new URL(lab.proxyUrl);
+  endpoint.password = "p%40ss";
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: endpoint });
+  try {
+    assert.equal((await readHttp(lab.targetUrl + "/allowed")).status, 200);
+    const response = await fetch(lab.targetUrl + "/allowed");
+    await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(lab.events.filter((event) => event.type === "request").length, 2);
+  } finally {
+    handle.stop();
+    await lab.close();
+  }
+});
+
 test("ambient mode without proxy env goes direct with a diagnostic reason", async () => {
   const lab = await startProxyLab();
   const proxy = withProxyEnv({}, () => installGlobalProxy({ mode: "ambient" }));
