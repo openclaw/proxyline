@@ -1420,13 +1420,15 @@ test("stop preserves replacement descriptors before and during a shadow read", (
   const previous = globalThis.Headers;
   const parent = Object.getPrototypeOf(globalThis);
   const replacement = class {};
-  for (const scenario of ["before", "during", "retry"]) {
+  for (const scenario of ["before", "forwarding", "during", "lazy", "retry"]) {
     let armed = false;
     let backed = previous;
     let failed = false;
     const temporary = new Error("cleanup getter unavailable");
     const replaceOnRead = () => {
-      if (armed) Object.defineProperty(globalThis, "Headers", { configurable: true, value: replacement });
+      if (armed) Object.defineProperty(globalThis, "Headers", {
+        configurable: true, writable: true, value: scenario === "lazy" ? backed : replacement,
+      });
       return backed;
     };
     const proto = Object.create(parent, {
@@ -1444,7 +1446,7 @@ test("stop preserves replacement descriptors before and during a shadow read", (
             return;
           }
           backed = value;
-          Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+          if (scenario !== "forwarding") Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
         },
       },
     });
@@ -1452,10 +1454,14 @@ test("stop preserves replacement descriptors before and during a shadow read", (
       Object.setPrototypeOf(globalThis, proto);
       assert(Reflect.deleteProperty(globalThis, "Headers"));
       const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
-      if (scenario === "before") {
+      if (scenario === "before" || scenario === "forwarding") {
+        assert.equal(Object.hasOwn(globalThis, "Headers"), scenario === "before");
         let external = backed;
-        const get = () => external;
-        const set = (value: typeof Headers) => { external = value; };
+        const get = () => scenario === "forwarding" ? backed : external;
+        const set = (value: typeof Headers) => {
+          if (scenario === "forwarding") backed = value;
+          external = value;
+        };
         Object.defineProperty(globalThis, "Headers", { configurable: true, get, set });
         handle.stop();
         const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Headers");
@@ -1469,7 +1475,7 @@ test("stop preserves replacement descriptors before and during a shadow read", (
         }
         armed = true;
         handle.stop();
-        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, replacement);
+        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, scenario === "lazy" ? previous : replacement);
       }
     } finally {
       Object.setPrototypeOf(globalThis, parent);

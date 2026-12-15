@@ -1042,6 +1042,19 @@ function patchProperty<T extends object, K extends keyof T>(
   const inherited = inheritedSetter(object, key);
   const own = () => Object.getOwnPropertyDescriptor(object, key);
   const stillOwn = (expected: PropertyDescriptor) => matchesPropertyDescriptor(own(), expected);
+  const restoreForeignOwn = (descriptor: PropertyDescriptor) => {
+    if ("value" in descriptor) {
+      if (descriptor.writable && descriptor.value === installed) object[key] = previous;
+    } else if (descriptor.set) {
+      const value = object[key];
+      const after = own();
+      if (after && "value" in after) {
+        if (after.writable && after.value === installed) object[key] = previous;
+      } else if (value === installed && matchesPropertyDescriptor(after, descriptor)) {
+        object[key] = previous;
+      }
+    }
+  };
   let installedShadow: PropertyDescriptor | undefined;
   let restoreShadow: PropertyDescriptor | undefined;
   const clearRestoreShadow = () => {
@@ -1054,24 +1067,24 @@ function patchProperty<T extends object, K extends keyof T>(
   };
   runtime.restore.push(() => {
     clearRestoreShadow();
-    if (installedShadow) {
-      const shadow = own();
-      if (shadow) {
-        if (!matchesPropertyDescriptor(shadow, installedShadow)) {
-          // Another owner changed the descriptor. Restore through its writable slot only.
-          if ((shadow.writable || shadow.set) && object[key] === installed && stillOwn(shadow)) object[key] = previous;
-          return;
-        }
-        if (object[key] !== installed || !stillOwn(shadow)) return;
-        if (!shadow.configurable) {
+    if (installedShadow && stillOwn(installedShadow)) {
+      const value = object[key];
+      if (stillOwn(installedShadow)) {
+        if (value !== installed) return;
+        if (!installedShadow.configurable) {
           object[key] = previous;
           return;
         }
         delete object[key];
       }
-      installedShadow = undefined;
     }
-    if (!inherited || Object.hasOwn(object, key)) return;
+    installedShadow = undefined;
+    const foreign = own();
+    if (foreign) {
+      restoreForeignOwn(foreign);
+      return;
+    }
+    if (!inherited) return;
     const sameSetter = () => {
       const current = inheritedSetter(object, key);
       return current?.target === inherited.target && current?.get === inherited.get && current?.set === inherited.set;
