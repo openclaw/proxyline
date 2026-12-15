@@ -3156,6 +3156,63 @@ test("managed mode does not reuse the destination CA for HTTPS proxy TLS", async
   }
 });
 
+test("stopping while a WebSocket upgrade is pending closes the peer connection", { timeout: 8000 }, async () => {
+  const server = http.createServer();
+  const peers = new Set<net.Socket>();
+  server.on("connection", socket => {
+    peers.add(socket);
+    socket.once("close", () => peers.delete(socket));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const handle = installGlobalProxy({
+    mode: "managed",
+    proxyUrl: "http://unused.invalid",
+    bypassPolicy: ({ surface }) => surface === "websocket",
+  });
+  const signal = AbortSignal.timeout(4000);
+  try {
+    const received = once(server, "upgrade", { signal });
+    const ws = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const failed = once(ws, "error", { signal });
+    const ended = new Promise<number>(resolve => ws.once("close", code => resolve(code)));
+    const [, peer] = await received;
+    const peerEnded = once(peer as Duplex, "end", { signal });
+    (peer as Duplex).resume();
+    handle.stop();
+    const [[error], code] = await Promise.all([failed, ended, peerEnded]);
+    assert.ok(error instanceof Error);
+    assert.equal(code, 1006);
+  } finally {
+    handle.stop();
+    for (const peer of peers) peer.destroy();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test("an open WebSocket continues to exchange messages after stop", { timeout: 8000 }, async () => {
+  const server = await createWebSocketServer();
+  const handle = installGlobalProxy({
+    mode: "managed",
+    proxyUrl: "http://unused.invalid",
+    bypassPolicy: ({ surface }) => surface === "websocket",
+  });
+  const ws = new WebSocket(server.url);
+  const signal = AbortSignal.timeout(4000);
+  try {
+    await once(ws, "open", { signal });
+    handle.stop();
+    const reply = once(ws, "message", { signal });
+    ws.send("after-stop");
+    const [data] = await reply;
+    assert.equal(data.toString(), "echo:after-stop");
+  } finally {
+    ws.terminate();
+    handle.stop();
+    await server.close();
+  }
+});
+
 test("websocket helper routes ws clients through the lab proxy", async () => {
   const lab = await startProxyLab();
   const wsServer = await createWebSocketServer();
