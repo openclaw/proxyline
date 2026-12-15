@@ -934,6 +934,31 @@ test("unreadable replacement callbacks preserve the existing installation", () =
   } finally { h.stop(); }
 });
 
+test("compatible reuse rejects an installation changed while reading options", () => {
+  const options = { mode: "managed", proxyUrl: "http://proxy.test" } as const;
+  for (const replace of [false, true]) {
+    const first = installProxyline(options);
+    let next: ReturnType<typeof installProxyline> | undefined;
+    try {
+      assert.throws(() => installProxyline({
+        ...options,
+        ifActive: "reuse-compatible",
+        get undici() {
+          first.stop();
+          if (replace) next = installProxyline({ ...options, proxyUrl: "http://other.test" });
+          return {};
+        },
+      }), { code: "RUNTIME_ALREADY_ACTIVE" });
+      if (next) assert.equal(installProxyline({
+        ...options, proxyUrl: "http://other.test", ifActive: "reuse-compatible",
+      }), next);
+    } finally {
+      next?.stop();
+      first.stop();
+    }
+  }
+});
+
 test("nested proxy environments restore the outer value after a failure", () => {
   withProxyEnv({ HTTP_PROXY: "http://outer.test" }, () => {
     assert.throws(() => withProxyEnv({ http_proxy: "http://inner.test" }, () => {

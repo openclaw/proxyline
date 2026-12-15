@@ -812,19 +812,21 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   // Installation can fail before a handle exists. Retry its outstanding rollback first.
   if (state.runtime?.restorePending && state.handle === undefined) stopRuntime(state.runtime);
   const activePolicy = options.ifActive ?? "error";
-  if (state.runtime !== undefined && activePolicy !== "replace") {
+  const { runtime: activeRuntime, handle: activeHandle } = state;
+  if (activeRuntime !== undefined && activePolicy !== "replace") {
     if (
       activePolicy === "reuse-compatible" &&
-      !state.runtime.restorePending &&
-      state.handle !== undefined &&
-      state.runtime.mode === mode &&
-      state.runtime.proxyUrl === proxyUrl?.href &&
-      proxyEnvSnapshotKey(state.runtime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
-      state.runtime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
-      (mode !== "managed" || state.runtime.bypassPolicy === options.bypassPolicy) &&
-      JSON.stringify(state.runtime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici))
+      activeHandle !== undefined &&
+      !activeRuntime.restorePending &&
+      activeRuntime.mode === mode &&
+      activeRuntime.proxyUrl === proxyUrl?.href &&
+      proxyEnvSnapshotKey(activeRuntime.ambientEnv) === proxyEnvSnapshotKey(ambientEnv) &&
+      activeRuntime.proxyCa === resolveProxyTlsCa(options.proxyTls) &&
+      (mode !== "managed" || activeRuntime.bypassPolicy === options.bypassPolicy) &&
+      JSON.stringify(activeRuntime.undiciOptions ?? {}) === JSON.stringify(snapshotUndiciOptions(options.undici)) &&
+      state.runtime === activeRuntime && !activeRuntime.restorePending
     ) {
-      return state.handle;
+      return activeHandle;
     }
     throw new ProxylineError("RUNTIME_ALREADY_ACTIVE", "Proxyline already has an active runtime.");
   }
