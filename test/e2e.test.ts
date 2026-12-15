@@ -2284,6 +2284,31 @@ test("stopped handles create direct secure websocket helper agents", async () =>
   }
 });
 
+test("patched HTTPS honors the agent certificate check and server name", async () => {
+  const lab = await startProxyLab({ secureTarget: true });
+  const pinFailure = new Error("certificate pin mismatch");
+  let identity: string | undefined;
+  const callerAgent = new https.Agent({
+    ca: lab.targetCa,
+    rejectUnauthorized: true,
+    servername: "origin.test",
+    checkServerIdentity(name) {
+      identity = name;
+      return pinFailure;
+    },
+  });
+  const handle = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  try {
+    await assert.rejects(readHttps(lab.targetUrl, { agent: callerAgent, rejectUnauthorized: false }),
+      (error: unknown) => error === pinFailure);
+    assert.equal(identity, "origin.test");
+  } finally {
+    handle.stop();
+    callerAgent.destroy();
+    await lab.close();
+  }
+});
+
 test("managed mode preserves caller-provided HTTPS agent TLS options while forcing proxy routing", async () => {
   const lab = await startProxyLab({ secureTarget: true });
   assert.ok(lab.targetCa);

@@ -67,6 +67,7 @@ const nodeAgentDefaultPorts = new WeakMap<object, number>();
 export const CALLER_AGENT_TLS_OPTION_KEYS = [
   "ca",
   "cert",
+  "checkServerIdentity",
   "ciphers",
   "clientCertEngine",
   "crl",
@@ -81,6 +82,7 @@ export const CALLER_AGENT_TLS_OPTION_KEYS = [
   "rejectUnauthorized",
   "secureOptions",
   "secureProtocol",
+  "servername",
   "sessionIdContext",
 ] as const;
 
@@ -114,7 +116,7 @@ function preserveCallerAgentOptions(options: NodeHttpRequestOptions): void {
   }
   for (const key of CALLER_AGENT_TLS_OPTION_KEYS) {
     const value = agentOptions[key];
-    if (value !== undefined && options[key as keyof NodeHttpRequestOptions] === undefined) {
+    if (value !== undefined) {
       options[key as keyof NodeHttpRequestOptions] = value as never;
     }
   }

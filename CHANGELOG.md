@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve caller HTTPS agent certificate checks, server names, and Node’s agent-over-request TLS option precedence.
+
 - Reject malformed success status codes in both CONNECT handshake paths.
 
 - Send password-only proxy credentials consistently through fetch and Node HTTP.
