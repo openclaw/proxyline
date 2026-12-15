@@ -4,6 +4,7 @@ import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { domainToASCII } from "node:url";
+import { getCallSites } from "node:util";
 import {
   configuredProxyForProtocol,
   readProxyEnv,
@@ -947,35 +948,10 @@ export class ProxylineNodeProxyAgent extends http.Agent {
   }
 
   #callStackProtocol(): "http" | "https" | undefined {
-    const originalStackTraceLimit = Error.stackTraceLimit;
-    const errorConstructor = Error as unknown as { prepareStackTrace?: unknown };
-    const originalPrepareStackTrace = errorConstructor.prepareStackTrace;
-    if (typeof originalStackTraceLimit !== "number" || originalStackTraceLimit < 20) {
-      // Node reads agent.protocol/defaultPort before addRequest, so this is the only caller signal.
-      Error.stackTraceLimit = 20;
-    }
-    let stack: string | undefined;
-    try {
-      delete errorConstructor.prepareStackTrace;
-      stack = new Error().stack;
-    } finally {
-      if (originalPrepareStackTrace === undefined) {
-        delete errorConstructor.prepareStackTrace;
-      } else {
-        errorConstructor.prepareStackTrace = originalPrepareStackTrace;
-      }
-      Error.stackTraceLimit = originalStackTraceLimit;
-    }
-    if (typeof stack !== "string") {
-      return undefined;
-    }
-    for (const line of stack.split("\n")) {
-      if (line.includes("node:https:")) {
-        return "https";
-      }
-      if (line.includes("node:http:")) {
-        return "http";
-      }
+    // Node reads agent.protocol/defaultPort before addRequest receives request options.
+    for (const frame of getCallSites(20, { sourceMap: false })) {
+      if (frame.scriptName === "node:https") return "https";
+      if (frame.scriptName === "node:http") return "http";
     }
     return undefined;
   }

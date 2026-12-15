@@ -613,7 +613,7 @@ test("node CONNECT agents ignore absolute-form paths for secure proxy decisions"
   });
 });
 
-test("node helper agents infer default HTTPS ports with stack traces disabled", async () => {
+test("node helper agents infer default HTTPS ports with a read-only zero stack trace limit", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
     const resolver: ProxyResolver = {
       active: true,
@@ -624,13 +624,13 @@ test("node helper agents infer default HTTPS ports with stack traces disabled", 
       getProxyForUrl: () => proxyUrl,
     };
     const agent = createNodeProxyAgent(resolver, undefined);
-    const originalStackTraceLimit = Error.stackTraceLimit;
-    Error.stackTraceLimit = 0;
+    const descriptor = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit")!;
+    Object.defineProperty(Error, "stackTraceLimit", { ...descriptor, value: 0, writable: false });
     try {
       await assert.rejects(readHttps("https://example.test/allowed", { agent, timeout: 1_000 }));
       assert.deepEqual(authorities, ["example.test:443"]);
     } finally {
-      Error.stackTraceLimit = originalStackTraceLimit;
+      Object.defineProperty(Error, "stackTraceLimit", descriptor);
       agent.destroy();
     }
   });

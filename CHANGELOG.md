@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Detect the caller protocol for dual HTTP/HTTPS helper agents without changing application stack trace settings.
+
 - Close outstanding Node request agents when stopping or replacing an installation, including stalled CONNECT handshakes.
 
 - Release the per-request proxy agent when Node rejects a request during construction.
