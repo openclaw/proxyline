@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow a direct Undici helper to abort a held request when destruction escalates a graceful close.
+
 - Keep the first dispatcher destruction reason and promise when a request error handler reenters shutdown.
 
 - Preserve the caller's destruction error on in-flight requests routed through an Undici proxy.

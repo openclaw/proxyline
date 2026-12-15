@@ -437,10 +437,6 @@ function snapshotUndiciOptions(
   };
 }
 
-function createUndiciAgent(options: ProxylineUndiciOptions | undefined): UndiciAgent {
-  return new UndiciAgent(options);
-}
-
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -499,6 +495,54 @@ class RoutingPool extends UndiciPool {
     }).finally(() => this.#pools.delete(this));
     if (callback === undefined) return closing;
     closing.then(callback, callback);
+  }
+}
+
+// Store the promise before a child can call back into its owner's destroy().
+class DispatcherDestruction {
+  #result: Promise<void> | undefined;
+
+  public run(start: () => Promise<void>): Promise<void> {
+    if (this.#result === undefined) {
+      let settle!: (result: Promise<void>) => void;
+      this.#result = new Promise<void>(resolve => { settle = resolve; });
+      settle(start());
+    }
+    return this.#result;
+  }
+}
+
+class DirectAgent extends UndiciAgent {
+  readonly #pools: Set<UndiciPool>;
+  readonly #destruction = new DispatcherDestruction();
+
+  public constructor(options: ProxylineUndiciOptions | undefined) {
+    const pools = new Set<UndiciPool>();
+    super({ ...options, factory: (origin, poolOptions) => new RoutingPool(origin, poolOptions, pools) });
+    this.#pools = pools;
+  }
+
+  public override destroy(): Promise<void>;
+  public override destroy(error: Error | null): Promise<void>;
+  public override destroy(callback: () => void): void;
+  public override destroy(error: Error | null, callback: () => void): void;
+  public override destroy(
+    errorOrCallback?: Error | null | (() => void),
+    callback?: (error?: Error | null, value?: null) => void,
+  ): Promise<void> | void {
+    const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
+    const done = typeof errorOrCallback === "function" ? errorOrCallback : callback;
+    if (done !== undefined && typeof done !== "function") return super.destroy(error, done);
+    const destroying = this.#destruction.run(async () => {
+      // Mark the native agent destroyed before its detached pools notify their handlers.
+      const parent = new Promise<void>((resolve, reject) => {
+        super.destroy(error, (cause?: Error | null) => cause ? reject(cause) : resolve());
+      });
+      await Promise.all([parent, ...Array.from(this.#pools, pool => pool.destroy(error))]);
+      this.#pools.clear();
+    });
+    if (done === undefined) return destroying.then(() => undefined);
+    destroying.then(() => done(null, null), cause => done(cause, null));
   }
 }
 
@@ -596,7 +640,7 @@ class RoutingDispatcher extends Dispatcher {
   readonly #resolver: ProxyResolver;
   #closedError: Error | undefined;
   #closing: Promise<void> | undefined;
-  #destroying: Promise<void> | undefined;
+  readonly #destruction = new DispatcherDestruction();
 
   public constructor(resolver: ProxyResolver, dispatcherOptions: UndiciDispatcherOptions) {
     super();
@@ -646,13 +690,7 @@ class RoutingDispatcher extends Dispatcher {
   ): Promise<void> | void {
     const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
     const destroyCallback = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    if (this.#destroying === undefined) {
-      // A child's error handler may synchronously call destroy() again.
-      let settle!: (result: Promise<void>) => void;
-      this.#destroying = new Promise<void>(resolve => { settle = resolve; });
-      settle(this.#destroyAll(error));
-    }
-    const destroying = this.#destroying;
+    const destroying = this.#destruction.run(() => this.#destroyAll(error));
     if (destroyCallback === undefined) {
       return destroying;
     }
@@ -890,7 +928,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
     },
     createUndiciDispatcher: () =>
       stopped || !hasActiveProxy
-        ? createUndiciAgent(undici)
+        ? new DirectAgent(undici)
         : new RoutingDispatcher(resolver, { proxyCa, undici }),
     createWebSocketAgent: () => {
       if (!hasActiveProxy || stopped) {

@@ -2548,6 +2548,50 @@ test("dispatcher destruction preserves the caller's error for active proxy reque
   }
 });
 
+test("direct helper destruction interrupts a graceful close with a held request", { timeout: 10000 }, async () => {
+  const origin = http.createServer();
+  origin.listen(0, "127.0.0.1");
+  await once(origin, "listening");
+  const url = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
+  try {
+    for (const mode of ["ambient", "stopped"] as const) {
+      const h = mode === "ambient"
+        ? withProxyEnv({}, () => installGlobalProxy({ mode: "ambient" }))
+        : installGlobalProxy({ mode: "managed", proxyUrl: url });
+      if (mode === "stopped") h.stop();
+      const dispatcher = h.createUndiciDispatcher();
+      assert.ok(dispatcher instanceof UndiciAgent);
+      const options = { origin: url, path: "/held", method: "GET" } as const;
+      const received = once(origin, "request", { signal: AbortSignal.timeout(3000) });
+      const held = dispatcher.request(options).catch((error: unknown) => error);
+      try {
+        const [request] = await received;
+        const socketClosed = once(request.socket, "close", { signal: AbortSignal.timeout(3000) });
+        const closing = dispatcher.close();
+        const cause = new Error("direct owner retired");
+        const destroyed = new Promise<void>((resolve, reject) => {
+          dispatcher.destroy(cause, (err?: Error | null, value?: null) => {
+            try {
+              assert.deepEqual([err, value], [null, null]);
+              resolve();
+            } catch (failure) { reject(failure); }
+          });
+        });
+        await assert.rejects(dispatcher.request(options), { code: "UND_ERR_DESTROYED" });
+        await Promise.all([closing, destroyed, socketClosed]);
+        assert.equal(await held, cause);
+      } finally {
+        origin.closeAllConnections();
+        await dispatcher.destroy();
+        h.stop();
+      }
+    }
+  } finally {
+    origin.closeAllConnections();
+    await new Promise<void>(resolve => origin.close(() => resolve()));
+  }
+});
+
 test("destroy interrupts proxy children draining during close", { timeout: 5000 }, async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200);
