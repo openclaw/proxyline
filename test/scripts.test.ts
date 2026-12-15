@@ -135,10 +135,13 @@ test("docs builder validates same-page fragment links", (t) => {
   const fixture = createDocsFixture(t);
   const page = path.join(fixture, "docs", "README.md");
   fs.writeFileSync(path.join(fixture, "docs", "getting-started.md"), "# Guide\n");
-  fs.writeFileSync(page, "# Home\n\n## Details\n\n[valid](#details) [top](#)\n");
+  fs.writeFileSync(page, "# Home\n\n## Details\n\n[valid](#details) [encoded](#d%65tails) [top](#)\n");
   assert.equal(runDocsBuild(fixture).status, 0);
   fs.appendFileSync(page, "\n[missing](#typo)\n");
-  assert.match(runDocsBuild(fixture).stderr, /#typo -> missing anchor/);
+  fs.appendFileSync(page, "\n[partial](README.md#details#absent)\n");
+  const failure = runDocsBuild(fixture).stderr;
+  assert.match(failure, /#typo -> missing anchor/);
+  assert.match(failure, /#details#absent -> missing anchor/);
 });
 
 test("CRLF frontmatter selects the same permalink as LF", (t) => {

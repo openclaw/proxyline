@@ -394,9 +394,14 @@ function inline(text, currentRel) {
   return restoreStash(out);
 }
 
+function splitFragment(href) {
+  const index = href.indexOf("#");
+  return index === -1 ? [href, ""] : [href.slice(0, index), href.slice(index + 1)];
+}
+
 function rewriteHref(href, currentRel) {
   if (/^(https?:|mailto:|tel:|#)/.test(href)) return href;
-  const [raw, hash = ""] = href.split("#");
+  const [raw, hash] = splitFragment(href);
   if (!raw) return hash ? `#${hash}` : "";
   if (raw.startsWith("/")) {
     const target = permalinkMap.get(normalizePermalink(raw));
@@ -724,7 +729,14 @@ function validateLinks(outputDir) {
     for (const match of html.matchAll(/href="([^"]+)"/g)) {
       const href = match[1];
       if (/^(https?:|mailto:|tel:|javascript:)/.test(href)) continue;
-      const [rawPath, anchor = ""] = href.split("#");
+      const [rawPath, fragment] = splitFragment(href);
+      let anchor;
+      try {
+        anchor = decodeURIComponent(fragment);
+      } catch {
+        failures.push(`${path.relative(outputDir, file)}: ${href} -> invalid fragment encoding`);
+        continue;
+      }
       const targetPath = rawPath
         ? path.resolve(path.dirname(file), rawPath)
         : file;
