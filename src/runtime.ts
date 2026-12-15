@@ -22,7 +22,6 @@ import {
 import {
   createAmbientProxyResolver,
   EMPTY_PROXY_ENV,
-  resolveAmbientProxyForUrl,
   readProxyEnv,
   type ProxyEnvSnapshot,
 } from "./env.js";
@@ -73,10 +72,6 @@ type RuntimeInstall = {
 
 let activeRuntime: RuntimeInstall | undefined;
 let activeHandle: ProxylineHandle | undefined;
-
-type ProxylineDispatcher = Dispatcher & {
-  [PROXYLINE_DISPATCHER_BRAND]?: true;
-};
 
 type CompatibleDispatchHandler = Dispatcher.DispatchHandler & {
   onError?: (error: Error) => void;
@@ -524,21 +519,6 @@ function normalizeUndiciDispatchOptions(
   };
 }
 
-function createUndiciProxyDispatcher(
-  options:
-    | { mode: "managed"; resolver: ProxyResolver }
-    | { mode: "ambient"; env: ProxyEnvSnapshot; active: boolean },
-  dispatcherOptions: UndiciDispatcherOptions,
-): Dispatcher {
-  if (options.mode === "ambient") {
-    if (!options.active) {
-      return createUndiciAgent(dispatcherOptions.undici);
-    }
-    return new AmbientUndiciDispatcher(options.env, dispatcherOptions);
-  }
-  return new ManagedUndiciDispatcher(options.resolver, dispatcherOptions);
-}
-
 function reportClosedDispatchError(
   handler: Dispatcher.DispatchHandler,
   error: Error,
@@ -555,7 +535,7 @@ function reportClosedDispatchError(
   throw error;
 }
 
-class ManagedUndiciDispatcher extends Dispatcher {
+class RoutingDispatcher extends Dispatcher {
   public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
   readonly #directDispatcher: UndiciAgent;
   readonly #dispatcherOptions: UndiciDispatcherOptions;
@@ -642,93 +622,6 @@ class ManagedUndiciDispatcher extends Dispatcher {
   }
 }
 
-class AmbientUndiciDispatcher extends Dispatcher {
-  public readonly [PROXYLINE_DISPATCHER_BRAND] = true;
-  readonly #directDispatcher: UndiciAgent;
-  readonly #dispatcherOptions: UndiciDispatcherOptions;
-  readonly #env: ProxyEnvSnapshot;
-  readonly #proxyDispatchers = new Map<string, UndiciProxyAgent>();
-  #closedError: Error | undefined;
-
-  public constructor(env: ProxyEnvSnapshot, dispatcherOptions: UndiciDispatcherOptions) {
-    super();
-    this.#env = env;
-    this.#dispatcherOptions = dispatcherOptions;
-    this.#directDispatcher = createUndiciAgent(dispatcherOptions.undici);
-  }
-
-  public override dispatch(
-    options: Dispatcher.DispatchOptions,
-    handler: Dispatcher.DispatchHandler,
-  ): boolean {
-    if (this.#closedError !== undefined) {
-      return reportClosedDispatchError(handler, this.#closedError);
-    }
-    const normalizedOptions = normalizeUndiciDispatchOptions(options);
-    const url = resolveUndiciDispatchUrl(normalizedOptions);
-    const proxyUrl = url === undefined ? undefined : resolveAmbientProxyForUrl(url, this.#env);
-    const dispatcher = proxyUrl === undefined ? this.#directDispatcher : this.#proxyDispatcher(proxyUrl);
-    return dispatcher.dispatch(normalizedOptions, handler);
-  }
-
-  public override close(callback: () => void): void;
-  public override close(): Promise<void>;
-  public override close(callback?: () => void): Promise<void> | void {
-    const closing = this.#closeAll();
-    if (callback === undefined) {
-      return closing;
-    }
-    closing.then(callback, callback);
-  }
-
-  public override destroy(): Promise<void>;
-  public override destroy(error: Error | null): Promise<void>;
-  public override destroy(callback: () => void): void;
-  public override destroy(error: Error | null, callback: () => void): void;
-  public override destroy(
-    errorOrCallback?: Error | null | (() => void),
-    callback?: () => void,
-  ): Promise<void> | void {
-    const error = typeof errorOrCallback === "function" ? null : errorOrCallback ?? null;
-    const destroyCallback = typeof errorOrCallback === "function" ? errorOrCallback : callback;
-    const destroying = this.#destroyAll(error);
-    if (destroyCallback === undefined) {
-      return destroying;
-    }
-    destroying.then(destroyCallback, destroyCallback);
-  }
-
-  #proxyDispatcher(proxyUrl: string): UndiciProxyAgent {
-    const existing = this.#proxyDispatchers.get(proxyUrl);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const dispatcher = createUndiciProxyAgent(proxyUrl, this.#dispatcherOptions);
-    this.#proxyDispatchers.set(proxyUrl, dispatcher);
-    return dispatcher;
-  }
-
-  async #closeAll(): Promise<void> {
-    this.#closedError ??= new undiciErrors.ClientClosedError();
-    const proxyDispatchers = [...this.#proxyDispatchers.values()];
-    this.#proxyDispatchers.clear();
-    await Promise.all([
-      this.#directDispatcher.close(),
-      ...proxyDispatchers.map((dispatcher) => dispatcher.close()),
-    ]);
-  }
-
-  async #destroyAll(error: Error | null): Promise<void> {
-    this.#closedError ??= error ?? new undiciErrors.ClientDestroyedError();
-    const proxyDispatchers = [...this.#proxyDispatchers.values()];
-    this.#proxyDispatchers.clear();
-    await Promise.all([
-      this.#directDispatcher.destroy(error),
-      ...proxyDispatchers.map((dispatcher) => dispatcher.destroy(error)),
-    ]);
-  }
-}
-
 function resolveUndiciDispatchUrl(options: Dispatcher.DispatchOptions): string | undefined {
   if (options.origin !== undefined) {
     const origin = options.origin.toString().replace(/\/$/, "");
@@ -753,9 +646,7 @@ function restoreNodeHttpSnapshot(snapshot: NodeHttpStackSnapshot): void {
 
 function installRuntime(
   resolver: ProxyResolver,
-  dispatcherOptions:
-    | { mode: "managed"; resolver: ProxyResolver }
-    | { mode: "ambient"; env: ProxyEnvSnapshot; active: boolean },
+  mode: ProxylineOptions["mode"],
   proxyCa: string | undefined,
   options: {
     ambientEnv: ProxyEnvSnapshot | undefined;
@@ -783,7 +674,7 @@ function installRuntime(
   const originalHeaders = globalThis.Headers;
   const originalRequest = globalThis.Request;
   const originalResponse = globalThis.Response;
-  const installedDispatcher = createUndiciProxyDispatcher(dispatcherOptions, {
+  const installedDispatcher = new RoutingDispatcher(resolver, {
     proxyCa,
     undici: options.undici,
   });
@@ -791,7 +682,7 @@ function installRuntime(
     ambientEnv: options.ambientEnv,
     bypassPolicy: options.bypassPolicy,
     installedDispatcher,
-    mode: dispatcherOptions.mode,
+    mode,
     nodeHttpAgent,
     nodeHttpsAgent,
     originalDispatcher,
@@ -907,9 +798,7 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
   const runtime = hasActiveProxy
     ? installRuntime(
         resolver,
-        proxyUrl !== undefined
-          ? { mode: "managed", resolver }
-          : { mode: "ambient", env: ambientEnv ?? EMPTY_PROXY_ENV, active: hasActiveProxy },
+        options.mode,
         proxyCa,
         {
           ambientEnv,
@@ -931,14 +820,9 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       return createNodeProxyAgent(resolver, proxyCa);
     },
     createUndiciDispatcher: () =>
-      stopped
+      stopped || !hasActiveProxy
         ? createUndiciAgent(options.undici)
-        : createUndiciProxyDispatcher(
-            proxyUrl !== undefined
-              ? { mode: "managed", resolver }
-              : { mode: "ambient", env: ambientEnv ?? EMPTY_PROXY_ENV, active: hasActiveProxy },
-            { proxyCa, undici: options.undici },
-          ),
+        : new RoutingDispatcher(resolver, { proxyCa, undici: options.undici }),
     createWebSocketAgent: () => {
       if (!hasActiveProxy || stopped) {
         return createDirectNodeAgent();
