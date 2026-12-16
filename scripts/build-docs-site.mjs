@@ -43,9 +43,9 @@ const allPages = allMarkdown(docsDir).map((file) => {
   const rel = path.relative(docsDir, file).replaceAll(path.sep, "/");
   const raw = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   const { frontmatter, body } = parseFrontmatter(raw);
-  const cleaned = stripStrayDirectives(body);
-  const title = frontmatter.title || firstHeading(cleaned) || titleize(path.basename(rel, ".md"));
-  return { file, rel, title, outRel: outPath(rel, frontmatter), markdown: cleaned, frontmatter };
+  const lines = markdownLines(body);
+  const title = frontmatter.title || firstHeading(lines) || titleize(path.basename(rel, ".md"));
+  return { file, rel, title, outRel: outPath(rel, frontmatter), lines, frontmatter };
 });
 
 const pages = allPages.filter((page) => !buildExcludes.some((re) => re.test(page.rel)));
@@ -70,7 +70,7 @@ for (const section of nav) for (const page of section.pages) sectionByRel.set(pa
 const orderedPages = nav.flatMap((s) => s.pages);
 
 for (const page of pages) {
-  const html = markdownToHtml(page.markdown, page.rel);
+  const html = markdownToHtml(page.lines, page.rel);
   const toc = tocFromHtml(html);
   const idx = orderedPages.findIndex((p) => p.rel === page.rel);
   const prev = idx > 0 ? orderedPages[idx - 1] : null;
@@ -170,11 +170,31 @@ function parseFrontmatter(raw) {
   return { frontmatter: fm, body: raw.slice(match[0].length) };
 }
 
-function stripStrayDirectives(body) {
-  return body.split("\n")
-    .filter((line) => !/^\s*\{:\s*[^}]*\}\s*$/.test(line))
-    .map((line) => line.replace(/\s*\{:\s*[^}]*\}\s*$/, ""))
-    .join("\n");
+function markdownLines(body) {
+  const lines = [];
+  let fence;
+  for (const raw of body.split("\n")) {
+    if (fence) {
+      if (/^```\s*$/.test(raw)) fence = undefined;
+      else fence.lines.push(raw);
+      continue;
+    }
+    // Quoted Markdown is parsed recursively after its prefix is removed.
+    if (raw.startsWith(">")) {
+      lines.push(raw);
+      continue;
+    }
+    if (/^\s*\{:\s*[^}]*\}\s*$/.test(raw)) continue;
+    const line = raw.replace(/\s*\{:\s*[^}]*\}\s*$/, "");
+    const opening = line.match(/^```([\w+-]+)?\s*$/);
+    if (opening) {
+      fence = { lang: opening[1] || "text", lines: [] };
+      lines.push(fence);
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines;
 }
 
 function normalizePermalink(value) {
@@ -220,20 +240,22 @@ function outPath(rel, frontmatter = {}) {
   return rel.replace(/\.md$/, ".html");
 }
 
-function firstHeading(markdown) {
-  return markdown.match(/^#\s+(.+)$/m)?.[1]?.trim();
+function firstHeading(lines) {
+  for (const line of lines) {
+    if (typeof line !== "string") continue;
+    const heading = line.match(/^#\s+(.+)$/);
+    if (heading) return heading[1].trim();
+  }
 }
 
 function titleize(input) {
   return input.replaceAll("-", " ").replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
-function markdownToHtml(markdown, currentRel) {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+function markdownToHtml(lines, currentRel) {
   const html = [];
   let paragraph = [];
   let list = null;
-  let fence = null;
   let blockquote = [];
 
   const flushParagraph = () => {
@@ -248,7 +270,7 @@ function markdownToHtml(markdown, currentRel) {
   };
   const flushBlockquote = () => {
     if (!blockquote.length) return;
-    const inner = markdownToHtml(blockquote.join("\n"), currentRel);
+    const inner = markdownToHtml(markdownLines(blockquote.join("\n")), currentRel);
     html.push(`<blockquote>${inner}</blockquote>`);
     blockquote = [];
   };
@@ -279,21 +301,11 @@ function markdownToHtml(markdown, currentRel) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fenceMatch = line.match(/^```([\w+-]+)?\s*$/);
-    if (fenceMatch) {
+    if (typeof line !== "string") {
       flushParagraph();
       closeList();
       flushBlockquote();
-      if (fence) {
-        html.push(`<pre><code class="language-${escapeAttr(fence.lang)}">${highlightCode(fence.lines.join("\n"), fence.lang)}</code></pre>`);
-        fence = null;
-      } else {
-        fence = { lang: fenceMatch[1] || "text", lines: [] };
-      }
-      continue;
-    }
-    if (fence) {
-      fence.lines.push(line);
+      html.push(`<pre><code class="language-${escapeAttr(line.lang)}">${highlightCode(line.lines.join("\n"), line.lang)}</code></pre>`);
       continue;
     }
     if (/^>\s?/.test(line)) {
@@ -329,7 +341,7 @@ function markdownToHtml(markdown, currentRel) {
       }
       continue;
     }
-    if (line.trimStart().startsWith("|") && line.includes("|", line.indexOf("|") + 1) && isDivider(lines[i + 1] || "")) {
+    if (line.trimStart().startsWith("|") && line.includes("|", line.indexOf("|") + 1) && typeof lines[i + 1] === "string" && isDivider(lines[i + 1])) {
       flushParagraph();
       closeList();
       const header = splitRow(line);
@@ -340,7 +352,7 @@ function markdownToHtml(markdown, currentRel) {
       });
       i += 1;
       const rows = [];
-      while (i + 1 < lines.length && lines[i + 1].trimStart().startsWith("|")) {
+      while (typeof lines[i + 1] === "string" && lines[i + 1].trimStart().startsWith("|")) {
         i += 1;
         rows.push(splitRow(lines[i]));
       }

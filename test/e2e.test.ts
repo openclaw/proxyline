@@ -17,6 +17,7 @@ import {
   installGlobalProxy,
   openProxyConnectTunnel,
   ProxylineError,
+  ProxylineNodeProxyAgent,
 } from "../src/index.js";
 import { createNodeProxyAgent } from "../src/node-http.js";
 import type { ProxyResolver } from "../src/types.js";
@@ -1532,6 +1533,73 @@ test("proxy connection controls keep two proxy policies separate in one cached a
   }
 });
 
+test("proxy lab releases its target when the proxy cannot bind", async (t) => {
+  const failure = new Error("proxy bind failed");
+  const targets: net.Server[] = [];
+  const listen = net.Server.prototype.listen;
+  t.mock.method(net.Server.prototype, "listen", function (this: net.Server, ...args: unknown[]) {
+    if (args[1] === "::1") {
+      queueMicrotask(() => this.emit("error", failure));
+      return this;
+    }
+    targets.push(this);
+    return Reflect.apply(listen, this, args);
+  });
+  try {
+    await assert.rejects(startProxyLab({ proxyHost: "::1" }), error => error === failure);
+    assert.equal(targets.length, 1);
+    assert.equal(targets[0]?.listening, false);
+  } finally {
+    for (const target of targets) {
+      if (target.listening) await new Promise<void>(resolve => target.close(() => resolve()));
+    }
+  }
+});
+
+for (const proxyHost of ["127.0.0.1", "::1"] as const) {
+  test(`raw CONNECT uses literal proxy address ${proxyHost} without invoking lookup`, { timeout: 20_000 }, async (t) => {
+    for (const secureProxy of [false, true]) {
+      let lab: Awaited<ReturnType<typeof startProxyLab>>;
+      try {
+        lab = await startProxyLab({ proxyHost, secureProxy });
+      } catch (error) {
+        if (proxyHost === "::1" && error instanceof Error && "address" in error && error.address === proxyHost &&
+            "code" in error && (error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT")) {
+          t.skip("IPv6 loopback unavailable");
+          return;
+        }
+        throw error;
+      }
+      try {
+        const target = new URL(lab.targetUrl);
+        const lookups: string[] = [];
+        const socket = await openProxyConnectTunnel({
+          proxyUrl: lab.proxyUrl,
+          proxyConnect: {
+            ...(lab.proxyCa === undefined ? {} : { ca: lab.proxyCa }),
+            lookup(hostname) {
+              lookups.push(hostname);
+              throw new Error("unexpected lookup for a literal proxy address");
+            },
+          },
+          targetHost: target.hostname,
+          targetPort: Number(target.port),
+          timeoutMs: 2_000,
+        });
+        try {
+          assert.deepEqual(lookups, []);
+          assert.equal(socket.remoteAddress, proxyHost);
+          assert.deepEqual(lab.events.filter(event => event.type === "connect").map(event => event.authority), [target.host]);
+        } finally {
+          socket.destroy();
+        }
+      } finally {
+        await lab.close();
+      }
+    }
+  });
+}
+
 test("proxy connection controls pin raw tunnel DNS without accepting routing overrides", { timeout: 15_000 }, async () => {
   const lab = await startProxyLab();
   const proxyUrl = new URL(lab.proxyUrl);
@@ -1913,6 +1981,53 @@ test("ambient mode routes global fetch through the same env proxy", async () => 
   } finally {
     proxy.stop();
     await lab.close();
+  }
+});
+
+test("destroy closes every child created by a reentrant proxy-options resolver", async () => {
+  const paths: string[] = [];
+  const peer = http.createServer((req) => {
+    paths.push(new URL(req.url!).pathname);
+    if (paths.length === 3) peer.emit("all-routed");
+  });
+  peer.listen(0, "127.0.0.1");
+  await once(peer, "listening");
+  const proxy = `http://proxy.test:${(peer.address() as AddressInfo).port}`;
+  const lookups: number[] = [];
+  const requests: http.ClientRequest[] = [];
+  let resolutions = 0;
+  let agent: ProxylineNodeProxyAgent;
+  const submit = (path: string) => {
+    const req = http.get(`http://origin.example/${path}`, { agent });
+    req.on("error", () => {});
+    requests.push(req);
+  };
+  agent = new ProxylineNodeProxyAgent({
+    getProxyForUrl: () => proxy,
+    resolveProxyConnectOptions() {
+      const generation = ++resolutions;
+      if (generation === 1) submit("nested");
+      return {
+        lookup(hostname, options, callback) {
+          lookups.push(generation);
+          pinnedProxyLookup("proxy.test")(hostname, options, callback);
+        },
+      };
+    },
+  });
+  try {
+    submit("outer");
+    submit("cached");
+    await once(peer, "all-routed", { signal: AbortSignal.timeout(5000) });
+    assert.deepEqual(paths.sort(), ["/cached", "/nested", "/outer"]);
+    assert.deepEqual(lookups.sort(), [1, 1, 2]);
+    agent.destroy();
+    assert.deepEqual(requests.map(req => req.socket?.destroyed), [true, true, true]);
+  } finally {
+    for (const req of requests) req.destroy();
+    agent.destroy();
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
   }
 });
 

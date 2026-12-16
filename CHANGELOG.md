@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Fail the coverage check when Node cannot report its supported flags.
+
+- Preserve fenced examples through the end of a documentation page and keep language-tagged fence lines and documentation directives literal inside examples.
+
+- Restore missing or inherited Fetch globals on stop or installation rollback, including values held by inherited setters.
+
+- Handle rejected promises from event observers during installation, routing decisions, and shutdown.
+
+- Close requests retired during proxy child selection or forward-header preparation before handing them to the native Node agent.
+
+- Honor installation retirement during Node header preparation before calling route callbacks or assigning a request to a transport agent.
+
+- Reject Node requests when reading caller options stops the installation, and release any agent allocated during preparation.
+
+- Close all Node proxy child agents on destroy when resolving connection options starts another request on the same route.
+
 - Reject compatible reuse throughout global restoration, including synchronous calls from host setters.
 
 - Reject malformed proxy credentials before opening a CONNECT connection so a proxy connection error cannot mask the configuration error.

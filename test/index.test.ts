@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { withProxyEnv } from "./support/proxy-env.js";
 import { getEventListeners } from "node:events";
 import fs from "node:fs";
@@ -223,6 +225,108 @@ test("synchronous request construction failures release the per-request agent", 
   assert.equal(destroyed, true);
 });
 
+test("retained Node methods reject requests stopped during option preparation", () => {
+  for (const transport of [http, https]) {
+    for (const method of ["request", "get"] as const) {
+      const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.example" });
+      const captured = transport[method];
+      let reads = 0;
+      const options = {
+        get method() {
+          reads++;
+          handle.stop();
+          return "invalid method";
+        },
+      };
+      try {
+        assert.throws(() => captured(options), { code: "RUNTIME_STOPPED" });
+        assert.equal(reads, 1);
+        assert.throws(() => captured(options), { code: "RUNTIME_STOPPED" });
+        assert.equal(reads, 1);
+      } finally {
+        handle.stop();
+      }
+    }
+  }
+});
+
+test("retained Node methods check ownership after native header preparation", (t) => {
+  // Keep this check independent of local socket and DNS configuration.
+  const unexpectedConnection = () => assert.fail("retired request reached connection setup");
+  t.mock.method(http.Agent.prototype, "createConnection", unexpectedConnection);
+  t.mock.method(https.Agent.prototype, "createConnection", unexpectedConnection);
+  for (const transport of [http, https]) {
+    for (const method of ["request", "get"] as const) {
+      for (const ipc of [false, true]) {
+        let routes = 0;
+        const handle = installProxyline({
+          mode: "managed", proxyUrl: "http://proxy.example",
+          bypassPolicy: () => { routes++; return true; },
+        });
+        const captured = transport[method];
+        let reads = 0;
+        try {
+          assert.throws(() => captured({
+            hostname: "origin.example",
+            ...(ipc ? { socketPath: "unused.sock" } : {}),
+            headers: { get accept() { reads++; handle.stop(); return "text/plain"; } },
+          }), { code: "RUNTIME_STOPPED" });
+          assert.equal(reads, 1);
+          assert.equal(routes, 0);
+        } finally {
+          handle.stop();
+        }
+      }
+    }
+  }
+});
+
+test("retirement during child selection or forwarding keeps requests out of the native agent", (t) => {
+  const nativeAgent = http.Agent.prototype as http.Agent & { addRequest: () => void };
+  const handoff = t.mock.method(nativeAgent, "addRequest", () => assert.fail("retired child handoff"));
+  for (const stopOnRead of [1, 2]) {
+    let routed = false;
+    let reads = 0;
+    const handle = installProxyline({
+      mode: "managed", proxyUrl: "http://proxy.example",
+      bypassPolicy: () => { routed = true; return false; },
+    });
+    const upgrade = ["fixture"];
+    Object.defineProperty(upgrade, 0, {
+      get() {
+        if (routed && ++reads === stopOnRead) handle.stop();
+        return "fixture";
+      },
+    });
+    try {
+      assert.throws(() => http.request({ hostname: "origin.example", headers: { Upgrade: upgrade } }),
+        { code: "RUNTIME_STOPPED" });
+      assert.equal(reads, stopOnRead);
+      assert.equal(handoff.mock.callCount(), 0);
+    } finally {
+      handle.stop();
+    }
+  }
+});
+
+test("retiring a Node request owner during agent creation releases the new agent", () => {
+  const owner = { agents: new Set<http.Agent>(), closed: false };
+  const agent = new http.Agent();
+  let releases = 0;
+  agent.destroy = () => { releases++; };
+  const method = bindNodeHttpMethod(
+    (() => assert.fail("request constructed after retirement")) as typeof http.request,
+    () => {
+      owner.closed = true;
+      return agent;
+    },
+    owner,
+  );
+  assert.throws(() => method({}), { code: "RUNTIME_STOPPED" });
+  assert.equal(releases, 1);
+  assert.equal(owner.agents.size, 0);
+});
+
 test("node HTTPS method patch uses option host overrides for destination SNI", () => {
   let captured: Record<string, unknown> | undefined;
   const request = {
@@ -386,6 +490,77 @@ test("throwing onEvent still yields a stoppable handle and allows replace", () =
   }
 });
 
+test("rejected observer promises preserve synchronous lifecycle delivery", async () => {
+  const events: string[] = [];
+  let thenReads = 0;
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: (event) => {
+      events.push(event.type);
+      if (event.type === "runtime.installed") {
+        return Promise.resolve().then(() => { throw new Error("deferred observer failure"); });
+      }
+      if (event.type === "runtime.stopped") return Promise.reject(new Error("stop observer failed"));
+      return { get then() { thenReads++; return undefined; } };
+    },
+  });
+  try {
+    assert.equal(handle.explain("http://example.org/").kind, "proxied");
+  } finally {
+    handle.stop();
+  }
+  assert.deepEqual(events, ["runtime.installed", "decision", "runtime.stopped"]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(thenReads, 0);
+});
+
+test("observing one promise across events leaves its fulfillment value untouched", async () => {
+  let attachments = 0;
+  class ObserverPromise<T> extends Promise<T> {
+    static override get [Symbol.species](): PromiseConstructor {
+      attachments++;
+      return Promise;
+    }
+  }
+  let thenReads = 0;
+  const value = { get then(): undefined { thenReads++; return undefined; } };
+  let fulfill!: (outcome: typeof value) => void;
+  const completion = new ObserverPromise<typeof value>(resolve => { fulfill = resolve; });
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: () => completion,
+  });
+  try {
+    for (let i = 0; i < 4; i++) handle.explain("http://example.org/");
+  } finally {
+    handle.stop();
+    fulfill(value);
+  }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(attachments, 1);
+  assert.equal(thenReads, 1);
+});
+
+test("an observer promise that rejects chaining leaves the handle stoppable", () => {
+  let attempts = 0;
+  class NonChainable<T> extends Promise<T> {
+    static override get [Symbol.species](): PromiseConstructor {
+      attempts++;
+      throw new Error("promise does not support chaining");
+    }
+  }
+  const completion = NonChainable.resolve();
+  const handle = installProxyline({
+    mode: "managed",
+    proxyUrl: "http://proxy.example:8080",
+    onEvent: () => completion,
+  });
+  handle.stop();
+  assert.equal(attempts, 1);
+});
+
 test("ambient mode rejects compatible reuse when env snapshot changes", () => {
   withProxyEnv({ HTTP_PROXY: "http://old-proxy.example:8080" }, () => {
     const proxy = installGlobalProxy({ mode: "ambient" });
@@ -403,17 +578,22 @@ test("ambient mode rejects compatible reuse when env snapshot changes", () => {
   });
 });
 
-test("Proxyline undici dispatchers are branded", () => {
+test("managed dispatcher helpers retain their brand after stop", (t) => {
   const proxy = installGlobalProxy({
     mode: "managed",
     proxyUrl: "https://proxy.example:8443",
   });
+  t.after(() => proxy.stop());
 
-  try {
-    assert.equal(isProxylineDispatcher(proxy.createUndiciDispatcher()), true);
-  } finally {
-    proxy.stop();
-  }
+  const managed = proxy.createUndiciDispatcher();
+  t.after(() => managed.close());
+  assert.equal(isProxylineDispatcher(managed), true);
+
+  proxy.stop();
+  assert.equal(isProxylineDispatcher(managed), true);
+  const direct = proxy.createUndiciDispatcher();
+  t.after(() => direct.close());
+  assert.equal(isProxylineDispatcher(direct), false);
 });
 
 test("stopped helper undici dispatchers preserve zero timeout options", async () => {
@@ -1144,6 +1324,183 @@ test("partial installation rolls back a read-only global and permits a retry", (
   const next = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
   next.stop();
   assert.equal(http.request, original);
+});
+
+test("stop restores missing and inherited Fetch globals", () => {
+  const formData = Object.getOwnPropertyDescriptor(globalThis, "FormData")!;
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const originalPrototype = Object.getPrototypeOf(globalThis);
+  const inherited = Object.create(originalPrototype);
+  inherited.Headers = globalThis.Headers;
+  const replacement = class {};
+  try {
+    Object.setPrototypeOf(globalThis, inherited);
+    assert(Reflect.deleteProperty(globalThis, "FormData"));
+    assert(Reflect.deleteProperty(globalThis, "Headers"));
+    const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+    try {
+      assert(Object.hasOwn(globalThis, "FormData"));
+      assert(Object.hasOwn(globalThis, "Headers"));
+      inherited.Headers = replacement;
+    } finally {
+      handle.stop();
+    }
+    assert.equal(Object.hasOwn(globalThis, "FormData"), false);
+    assert.equal(Object.hasOwn(globalThis, "Headers"), false);
+    assert.equal(globalThis.Headers, replacement);
+  } finally {
+    Object.setPrototypeOf(globalThis, originalPrototype);
+    Object.defineProperty(globalThis, "Headers", headers);
+    Object.defineProperty(globalThis, "FormData", formData);
+  }
+});
+
+test("restore the backing value and shadow of an inherited setter after stop or rollback", () => {
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const previous = globalThis.Headers;
+  const originalPrototype = Object.getPrototypeOf(globalThis);
+  const failure = new Error("setter failed after assignment");
+  for (const scenario of ["stop", "rollback", "deleted", "retry", "replaced"]) {
+    let backing = previous;
+    const readError = new Error("temporary restore getter failure");
+    const writes: typeof Headers[] = [];
+    const inherited = Object.create(originalPrototype, {
+      Headers: {
+        get: () => backing,
+        set(value: typeof Headers) {
+          writes.push(value);
+          if ((scenario === "retry" || scenario === "replaced") && writes.length === 2) {
+            let firstRead = true;
+            Object.defineProperty(globalThis, "Headers", {
+              configurable: true,
+              get() {
+                if (firstRead) { firstRead = false; throw readError; }
+                return backing;
+              },
+            });
+            throw failure;
+          }
+          backing = value;
+          Object.defineProperty(globalThis, "Headers", { configurable: true, writable: true, value });
+          if (scenario === "rollback" && value !== previous) throw failure;
+        },
+      },
+    });
+    try {
+      Object.setPrototypeOf(globalThis, inherited);
+      assert(Reflect.deleteProperty(globalThis, "Headers"));
+      const install = () => installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+      if (scenario === "rollback") assert.throws(install, error => error === failure);
+      else {
+        const handle = install();
+        if (scenario === "deleted") assert(Reflect.deleteProperty(globalThis, "Headers"));
+        if (scenario === "retry" || scenario === "replaced") {
+          assert.throws(() => handle.stop(), error =>
+            error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === readError);
+        }
+        if (scenario === "replaced") {
+          const get = () => backing;
+          Object.defineProperty(globalThis, "Headers", { configurable: true, get });
+          handle.stop();
+          assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.get, get);
+          continue;
+        }
+        handle.stop();
+      }
+      assert.equal(Object.hasOwn(globalThis, "Headers"), false);
+      assert.equal(globalThis.Headers, previous);
+      assert.equal(backing, previous);
+      assert.equal(writes.length, scenario === "retry" ? 3 : 2);
+      assert.notEqual(writes[0], previous);
+      assert.equal(writes[1], previous);
+    } finally {
+      Object.setPrototypeOf(globalThis, originalPrototype);
+      Object.defineProperty(globalThis, "Headers", headers);
+    }
+  }
+});
+
+test("stop preserves replacement descriptors before and during a shadow read", () => {
+  const headers = Object.getOwnPropertyDescriptor(globalThis, "Headers")!;
+  const previous = globalThis.Headers;
+  const parent = Object.getPrototypeOf(globalThis);
+  const replacement = class {};
+  for (const scenario of ["before", "forwarding", "during", "lazy", "foreign-lazy", "inherited-lazy", "restore-lazy", "retry"]) {
+    let armed = false;
+    let backed = previous;
+    let failed = false;
+    const temporary = new Error("cleanup getter unavailable");
+    const replaceOnRead = () => {
+      if (armed) Object.defineProperty(globalThis, "Headers", {
+        configurable: true, writable: true, value: scenario.includes("lazy") ? backed : replacement,
+      });
+      return backed;
+    };
+    const proto = Object.create(parent, {
+      Headers: {
+        get: () => scenario === "inherited-lazy" && armed ? replaceOnRead() : backed,
+        set(value: typeof Headers) {
+          if (scenario === "restore-lazy" && value === previous) {
+            Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+            return;
+          }
+          if (scenario === "retry" && value === previous) {
+            Object.defineProperty(globalThis, "Headers", {
+              configurable: true,
+              get() {
+                if (!failed) { failed = true; throw temporary; }
+                return replaceOnRead();
+              },
+            });
+            return;
+          }
+          backed = value;
+          if (scenario !== "forwarding" && scenario !== "inherited-lazy" && scenario !== "restore-lazy") {
+            Object.defineProperty(globalThis, "Headers", { configurable: true, get: replaceOnRead });
+          }
+        },
+      },
+    });
+    try {
+      Object.setPrototypeOf(globalThis, proto);
+      assert(Reflect.deleteProperty(globalThis, "Headers"));
+      const handle = installProxyline({ mode: "managed", proxyUrl: "http://proxy.test" });
+      if (scenario === "before" || scenario === "forwarding") {
+        assert.equal(Object.hasOwn(globalThis, "Headers"), scenario === "before");
+        let external = backed;
+        const get = () => scenario === "forwarding" ? backed : external;
+        const set = (value: typeof Headers) => {
+          if (scenario === "forwarding") backed = value;
+          external = value;
+        };
+        Object.defineProperty(globalThis, "Headers", { configurable: true, get, set });
+        handle.stop();
+        const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Headers");
+        assert.equal(descriptor?.get, get);
+        assert.equal(descriptor?.set, set);
+        assert.equal(external, previous);
+      } else {
+        if (scenario === "foreign-lazy") {
+          Object.defineProperty(globalThis, "Headers", { configurable: true, get: () => replaceOnRead() });
+        }
+        if (scenario === "retry") {
+          assert.throws(() => handle.stop(), error =>
+            error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === temporary);
+        }
+        armed = true;
+        handle.stop();
+        assert.equal(Object.getOwnPropertyDescriptor(globalThis, "Headers")?.value, scenario.includes("lazy") ? previous : replacement);
+      }
+    } finally {
+      Object.setPrototypeOf(globalThis, parent);
+      Object.defineProperty(globalThis, "Headers", headers);
+    }
+  }
+});
+
+test("stop restores the value of a permanent writable shadow", () => {
+  const fixture = fileURLToPath(new URL("./support/permanent-global.ts", import.meta.url));
+  execFileSync(process.execPath, ["--import", "tsx", fixture]);
 });
 
 test("failed installation retries pending agent destruction before installing again", () => {

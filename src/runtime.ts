@@ -6,6 +6,7 @@ import net from "node:net";
 import { stringify as stringifyQuery } from "node:querystring";
 import type { Duplex } from "node:stream";
 import tls from "node:tls";
+import { isPromise } from "node:util/types";
 // The explicit peer entry avoids Bun's builtin while remaining statically bundleable.
 import {
   Agent as UndiciAgent,
@@ -29,6 +30,7 @@ import {
   type ProxyEnvSnapshot,
 } from "./env.js";
 import {
+  assertNodeRequestOwnerActive,
   bindNodeHttpMethod,
   createDirectNodeAgent,
   createNodeProxyAgent,
@@ -263,9 +265,17 @@ function normalizeProxyUrl(value: string | URL | undefined): URL | undefined {
   return url;
 }
 
+const observedEventPromises = new WeakSet<Promise<unknown>>();
+const ignoreObserverOutcome = () => undefined;
+
 function emit(onEvent: ProxylineOptions["onEvent"], event: ProxylineEvent): void {
   try {
-    onEvent?.(event);
+    const completion: unknown = onEvent?.(event);
+    if (isPromise(completion) && !observedEventPromises.has(completion)) {
+      observedEventPromises.add(completion);
+      // Discard either outcome so a fulfilled value is never assimilated again.
+      void Promise.prototype.then.call(completion, ignoreObserverOutcome, ignoreObserverOutcome);
+    }
   } catch {
     // Observer failures must not fail install or leave patched globals unstoppable.
   }
@@ -1002,15 +1012,112 @@ function resolveUndiciDispatchUrl(options: Dispatcher.DispatchOptions): string |
   }
 }
 
+function inheritedSetter(object: object, key: PropertyKey) {
+  for (let target = Object.getPrototypeOf(object); target !== null; target = Object.getPrototypeOf(target)) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (descriptor) return descriptor.set ? { target, get: descriptor.get, set: descriptor.set } : undefined;
+  }
+  return undefined;
+}
+
+function matchesPropertyDescriptor(current: PropertyDescriptor | undefined, expected: PropertyDescriptor): boolean {
+  return current !== undefined && current.configurable === expected.configurable &&
+    current.enumerable === expected.enumerable && current.writable === expected.writable &&
+    current.value === expected.value && current.get === expected.get && current.set === expected.set;
+}
+
 function patchProperty<T extends object, K extends keyof T>(
   runtime: RuntimeInstall, object: T, key: K, installed: T[K],
 ): void {
   const previous = object[key];
   if (previous === installed) return;
+  if (Object.hasOwn(object, key)) {
+    runtime.restore.push(() => {
+      if (object[key] === installed) object[key] = previous;
+    });
+    object[key] = installed;
+    return;
+  }
+
+  const inherited = inheritedSetter(object, key);
+  const own = () => Object.getOwnPropertyDescriptor(object, key);
+  const stillOwn = (expected: PropertyDescriptor) => matchesPropertyDescriptor(own(), expected);
+  const restoreForeignOwn = (descriptor: PropertyDescriptor) => {
+    if ("value" in descriptor) {
+      if (descriptor.writable && descriptor.value === installed) object[key] = previous;
+    } else {
+      const value = object[key];
+      const after = own();
+      if (after && "value" in after) {
+        if (after.writable && after.value === installed) object[key] = previous;
+      } else if (descriptor.set && value === installed && matchesPropertyDescriptor(after, descriptor)) {
+        object[key] = previous;
+      }
+    }
+  };
+  let installedShadow: PropertyDescriptor | undefined;
+  let restoreShadow: PropertyDescriptor | undefined;
+  const clearRestoreShadow = () => {
+    if (!restoreShadow) return;
+    if (stillOwn(restoreShadow)) {
+      const value = object[key];
+      const after = own();
+      if (matchesPropertyDescriptor(after, restoreShadow)) {
+        if (value === previous || value === installed) delete object[key];
+      } else if (after) {
+        restoreForeignOwn(after);
+      }
+    }
+    restoreShadow = undefined;
+  };
   runtime.restore.push(() => {
-    if (object[key] === installed) object[key] = previous;
+    clearRestoreShadow();
+    if (installedShadow && stillOwn(installedShadow)) {
+      const value = object[key];
+      if (stillOwn(installedShadow)) {
+        if (value !== installed) return;
+        if (!installedShadow.configurable) {
+          object[key] = previous;
+          return;
+        }
+        delete object[key];
+      }
+    }
+    installedShadow = undefined;
+    const foreign = own();
+    if (foreign) {
+      restoreForeignOwn(foreign);
+      return;
+    }
+    if (!inherited) return;
+    const sameSetter = () => {
+      const current = inheritedSetter(object, key);
+      return current?.target === inherited.target && current?.get === inherited.get && current?.set === inherited.set;
+    };
+    if (!sameSetter()) return;
+    const value = object[key];
+    const materialized = own();
+    if (materialized) {
+      restoreForeignOwn(materialized);
+      return;
+    }
+    if (value !== installed || !sameSetter()) return;
+    try {
+      object[key] = previous;
+    } finally {
+      // The setter can recreate a shadow and its getter can fail on the first cleanup attempt.
+      const shadow = own();
+      if (shadow?.configurable) {
+        restoreShadow = shadow;
+        clearRestoreShadow();
+      }
+    }
   });
-  object[key] = installed;
+  try {
+    object[key] = installed;
+  } finally {
+    installedShadow = own();
+  }
 }
 
 function installRuntime(
@@ -1033,13 +1140,14 @@ function installRuntime(
   const nodeResolver: ProxyResolver = {
     ...resolver,
     getProxyForUrl: (...args) => {
+      assertNodeRequestOwnerActive(requestOwner);
       const route = resolver.getProxyForUrl(...args);
-      if (requestOwner.closed) throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
+      assertNodeRequestOwnerActive(requestOwner);
       return route;
     },
   };
-  const nodeHttpAgent = createNodeProxyAgent(nodeResolver, proxyCa, "http");
-  const nodeHttpsAgent = createNodeProxyAgent(nodeResolver, proxyCa, "https");
+  const nodeHttpAgent = createNodeProxyAgent(nodeResolver, proxyCa, "http", requestOwner);
+  const nodeHttpsAgent = createNodeProxyAgent(nodeResolver, proxyCa, "https", requestOwner);
   const originalDispatcher = getGlobalDispatcher();
   const installedDispatcher = new RoutingDispatcher(resolver, {
     proxyCa,
@@ -1066,9 +1174,9 @@ function installRuntime(
     patchProperty(runtime, https, "globalAgent", nodeHttpsAgent as unknown as typeof https.globalAgent);
     for (const method of ["request", "get"] as const) {
       patchProperty(runtime, http, method, bindNodeHttpMethod(http[method], () =>
-        createNodeProxyAgent(nodeResolver, proxyCa, "http"), requestOwner));
+        createNodeProxyAgent(nodeResolver, proxyCa, "http", requestOwner), requestOwner));
       patchProperty(runtime, https, method, bindNodeHttpMethod(https[method], () =>
-        createNodeProxyAgent(nodeResolver, proxyCa, "https"), requestOwner));
+        createNodeProxyAgent(nodeResolver, proxyCa, "https", requestOwner), requestOwner));
     }
     runtime.restore.push(() => {
       if (getGlobalDispatcher() === installedDispatcher) setGlobalDispatcher(originalDispatcher);

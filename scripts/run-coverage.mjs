@@ -21,6 +21,11 @@ const coverageArgs = [
 const help = spawnSync(process.execPath, ["--test", "--help"], {
   encoding: "utf8",
 });
+if (help.error || help.status !== 0) {
+  const reason = help.error?.message || help.stderr?.trim() || help.signal || `exit ${help.status}`;
+  console.error(`Unable to inspect Node coverage flags: ${reason}`);
+  process.exit(help.status || 1);
+}
 const testHelp = `${help.stdout ?? ""}\n${help.stderr ?? ""}`;
 
 function supportsFlag(flag) {
