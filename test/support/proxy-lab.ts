@@ -6,7 +6,7 @@ import { ADDRCONFIG } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import { AddressInfo } from "node:net";
-import { createProxyTestCertificate } from "./proxy-cert.js";
+import { createProxyTestCertificate, type ProxyTestCertificateOptions } from "./proxy-cert.js";
 
 export type ProxyLabOptions = {
   proxyHost?: "127.0.0.1" | "::1" | "localhost";
@@ -109,6 +109,12 @@ function closeServer(server: LabServer): Promise<void> {
   });
 }
 
+async function createLabCertificate(options?: ProxyTestCertificateOptions) {
+  const { certificate, privateKey, cleanup } = await createProxyTestCertificate(options);
+  await cleanup();
+  return { certificate, privateKey };
+}
+
 export async function startProxyLab(options: ProxyLabOptions = {}): Promise<ProxyLab> {
   const events: ProxyLabEvent[] = [];
   const denyPaths = new Set(["/denied"]);
@@ -151,7 +157,7 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
     res.end("target default\n");
   };
   const targetCertificate = options.secureTarget
-    ? await createProxyTestCertificate(options.targetCertificateNames)
+    ? await createLabCertificate(options.targetCertificateNames)
     : undefined;
   const target = options.secureTarget
     ? https.createServer(
@@ -163,10 +169,6 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
       )
     : http.createServer(onTargetRequest);
   const targetHost = options.targetHost ?? "127.0.0.1";
-  const targetAddress = await listen(target, targetHost);
-  const targetAuthority = `${targetHost}:${targetAddress.port}`;
-  allowLoopbackAuthorities.add(targetAuthority);
-  allowLoopbackAuthorities.add(`localhost:${targetAddress.port}`);
 
   const onProxyRequest: http.RequestListener = (clientReq, clientRes) => {
     if (
@@ -375,7 +377,7 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
   };
 
   const proxyCertificate = options.secureProxy
-    ? await createProxyTestCertificate(options.proxyCertificateNames)
+    ? await createLabCertificate(options.proxyCertificateNames)
     : undefined;
   const proxy = options.secureProxy
     ? https.createServer(
@@ -403,7 +405,17 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
   proxy.on("connect", onProxyConnect);
 
   const proxyHost = options.proxyHost ?? (options.secureProxy ? "localhost" : "127.0.0.1");
-  const proxyAddress = await listen(proxy, proxyHost);
+  const targetAddress = await listen(target, targetHost);
+  const targetAuthority = `${targetHost}:${targetAddress.port}`;
+  allowLoopbackAuthorities.add(targetAuthority);
+  allowLoopbackAuthorities.add(`localhost:${targetAddress.port}`);
+  let proxyAddress: AddressInfo;
+  try {
+    proxyAddress = await listen(proxy, proxyHost);
+  } catch (error) {
+    await closeServer(target);
+    throw error;
+  }
 
   return {
     proxyUrl: `${options.secureProxy ? "https" : "http"}://${formatUrlHost(proxyHost)}:${proxyAddress.port}`,
@@ -419,8 +431,6 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
         socket.destroy();
       }
       await Promise.all([closeServer(proxy), closeServer(target)]);
-      await proxyCertificate?.cleanup();
-      await targetCertificate?.cleanup();
     },
   };
 }

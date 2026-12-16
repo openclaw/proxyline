@@ -1533,6 +1533,29 @@ test("proxy connection controls keep two proxy policies separate in one cached a
   }
 });
 
+test("proxy lab releases its target when the proxy cannot bind", async (t) => {
+  const failure = new Error("proxy bind failed");
+  const targets: net.Server[] = [];
+  const listen = net.Server.prototype.listen;
+  t.mock.method(net.Server.prototype, "listen", function (this: net.Server, ...args: unknown[]) {
+    if (args[1] === "::1") {
+      queueMicrotask(() => this.emit("error", failure));
+      return this;
+    }
+    targets.push(this);
+    return Reflect.apply(listen, this, args);
+  });
+  try {
+    await assert.rejects(startProxyLab({ proxyHost: "::1" }), error => error === failure);
+    assert.equal(targets.length, 1);
+    assert.equal(targets[0]?.listening, false);
+  } finally {
+    for (const target of targets) {
+      if (target.listening) await new Promise<void>(resolve => target.close(() => resolve()));
+    }
+  }
+});
+
 test("raw CONNECT uses literal proxy addresses without invoking lookup", { timeout: 20_000 }, async () => {
   for (const proxyHost of ["127.0.0.1", "::1"] as const) {
     for (const secureProxy of [false, true]) {
