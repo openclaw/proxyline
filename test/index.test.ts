@@ -578,17 +578,22 @@ test("ambient mode rejects compatible reuse when env snapshot changes", () => {
   });
 });
 
-test("Proxyline undici dispatchers are branded", () => {
+test("managed dispatcher helpers retain their brand after stop", (t) => {
   const proxy = installGlobalProxy({
     mode: "managed",
     proxyUrl: "https://proxy.example:8443",
   });
+  t.after(() => proxy.stop());
 
-  try {
-    assert.equal(isProxylineDispatcher(proxy.createUndiciDispatcher()), true);
-  } finally {
-    proxy.stop();
-  }
+  const managed = proxy.createUndiciDispatcher();
+  t.after(() => managed.close());
+  assert.equal(isProxylineDispatcher(managed), true);
+
+  proxy.stop();
+  assert.equal(isProxylineDispatcher(managed), true);
+  const direct = proxy.createUndiciDispatcher();
+  t.after(() => direct.close());
+  assert.equal(isProxylineDispatcher(direct), false);
 });
 
 test("stopped helper undici dispatchers preserve zero timeout options", async () => {
