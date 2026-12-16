@@ -273,7 +273,6 @@ function emit(onEvent: ProxylineOptions["onEvent"], event: ProxylineEvent): void
     const completion: unknown = onEvent?.(event);
     if (isPromise(completion) && !observedEventPromises.has(completion)) {
       observedEventPromises.add(completion);
-      // Discard either outcome so a fulfilled value is never assimilated again.
       void Promise.prototype.then.call(completion, ignoreObserverOutcome, ignoreObserverOutcome);
     }
   } catch {
@@ -1105,7 +1104,6 @@ function patchProperty<T extends object, K extends keyof T>(
     try {
       object[key] = previous;
     } finally {
-      // The setter can recreate a shadow and its getter can fail on the first cleanup attempt.
       const shadow = own();
       if (shadow?.configurable) {
         restoreShadow = shadow;

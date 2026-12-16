@@ -251,7 +251,6 @@ test("retained Node methods reject requests stopped during option preparation", 
 });
 
 test("retained Node methods check ownership after native header preparation", (t) => {
-  // Keep this check independent of local socket and DNS configuration.
   const unexpectedConnection = () => assert.fail("retired request reached connection setup");
   t.mock.method(http.Agent.prototype, "createConnection", unexpectedConnection);
   t.mock.method(https.Agent.prototype, "createConnection", unexpectedConnection);

@@ -87,7 +87,6 @@ test("packed package includes sources and product docs referenced by metadata", 
     }
   }
 
-  // Exercise the public subpath with the runtime absent from this extracted copy.
   fs.rmSync(path.join(packageRoot, "dist", "runtime.js"));
   run(process.execPath, [
     ...(process.versions.bun ? ["--no-install"] : []),

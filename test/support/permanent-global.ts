@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { installProxyline } from "../../src/index.js";
 
-// This setter creates a permanent global property, so this fixture runs in a child.
 const previous = globalThis.Headers;
 const inherited = Object.create(Object.getPrototypeOf(globalThis), {
   Headers: {

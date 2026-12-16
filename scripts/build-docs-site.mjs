@@ -179,7 +179,6 @@ function markdownLines(body) {
       else fence.lines.push(raw);
       continue;
     }
-    // Quoted Markdown is parsed recursively after its prefix is removed.
     if (raw.startsWith(">")) {
       lines.push(raw);
       continue;

@@ -206,7 +206,6 @@ export function bindNodeHttpMethod<TMethod extends NodeHttpMethod>(
     options.agent = agent;
     delete options.createConnection;
     try {
-      // Reading caller options can synchronously stop this installation.
       assertNodeRequestOwnerActive(owner);
       const listener = callback as (res: http.IncomingMessage) => void;
       const request = url === undefined
@@ -986,7 +985,6 @@ export class ProxylineNodeProxyAgent extends http.Agent {
         ? { ...options, secureEndpoint: true }
         : options;
     const agent = this.#selectChild(req, agentOptions, stackProtocol, owner);
-    // Header coercion and route selection can synchronously retire the owner.
     assertNodeRequestOwnerActive(owner);
     agent.addRequest(req, agentOptions);
   }
@@ -1020,7 +1018,6 @@ export class ProxylineNodeProxyAgent extends http.Agent {
       agent = tunnel
         ? new ProxylineConnectAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect)
         : new ProxylineHttpForwardAgent(proxyUrl, this.options, this.#proxyTls, proxyConnect);
-      // Agent construction reads options and can synchronously retire this installation.
       if (owner?.closed) {
         agent.destroy();
         throw new ProxylineError("RUNTIME_STOPPED", "The proxy installation has stopped.");
