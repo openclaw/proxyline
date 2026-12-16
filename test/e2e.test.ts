@@ -1556,10 +1556,20 @@ test("proxy lab releases its target when the proxy cannot bind", async (t) => {
   }
 });
 
-test("raw CONNECT uses literal proxy addresses without invoking lookup", { timeout: 20_000 }, async () => {
-  for (const proxyHost of ["127.0.0.1", "::1"] as const) {
+for (const proxyHost of ["127.0.0.1", "::1"] as const) {
+  test(`raw CONNECT uses literal proxy address ${proxyHost} without invoking lookup`, { timeout: 20_000 }, async (t) => {
     for (const secureProxy of [false, true]) {
-      const lab = await startProxyLab({ proxyHost, secureProxy });
+      let lab: Awaited<ReturnType<typeof startProxyLab>>;
+      try {
+        lab = await startProxyLab({ proxyHost, secureProxy });
+      } catch (error) {
+        if (proxyHost === "::1" && error instanceof Error && "address" in error && error.address === proxyHost &&
+            "code" in error && (error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT")) {
+          t.skip("IPv6 loopback unavailable");
+          return;
+        }
+        throw error;
+      }
       try {
         const target = new URL(lab.targetUrl);
         const lookups: string[] = [];
@@ -1587,8 +1597,8 @@ test("raw CONNECT uses literal proxy addresses without invoking lookup", { timeo
         await lab.close();
       }
     }
-  }
-});
+  });
+}
 
 test("proxy connection controls pin raw tunnel DNS without accepting routing overrides", { timeout: 15_000 }, async () => {
   const lab = await startProxyLab();
