@@ -1533,6 +1533,40 @@ test("proxy connection controls keep two proxy policies separate in one cached a
   }
 });
 
+test("raw CONNECT uses literal proxy addresses without invoking lookup", { timeout: 20_000 }, async () => {
+  for (const proxyHost of ["127.0.0.1", "::1"] as const) {
+    for (const secureProxy of [false, true]) {
+      const lab = await startProxyLab({ proxyHost, secureProxy });
+      try {
+        const target = new URL(lab.targetUrl);
+        const lookups: string[] = [];
+        const socket = await openProxyConnectTunnel({
+          proxyUrl: lab.proxyUrl,
+          proxyConnect: {
+            ...(lab.proxyCa === undefined ? {} : { ca: lab.proxyCa }),
+            lookup(hostname) {
+              lookups.push(hostname);
+              throw new Error("unexpected lookup for a literal proxy address");
+            },
+          },
+          targetHost: target.hostname,
+          targetPort: Number(target.port),
+          timeoutMs: 2_000,
+        });
+        try {
+          assert.deepEqual(lookups, []);
+          assert.equal(socket.remoteAddress, proxyHost);
+          assert.deepEqual(lab.events.filter(event => event.type === "connect").map(event => event.authority), [target.host]);
+        } finally {
+          socket.destroy();
+        }
+      } finally {
+        await lab.close();
+      }
+    }
+  }
+});
+
 test("proxy connection controls pin raw tunnel DNS without accepting routing overrides", { timeout: 15_000 }, async () => {
   const lab = await startProxyLab();
   const proxyUrl = new URL(lab.proxyUrl);

@@ -308,8 +308,9 @@ type ProxyConnectOptions = Readonly<
 >;
 ```
 
-- `lookup` resolves only the proxy hostname. It never resolves the destination
-  named in a CONNECT request.
+- Node calls `lookup` for a proxy hostname. For an IPv4 or IPv6 literal, Node
+  opens the proxy socket to the address in the URL. The CONNECT request passes
+  its destination host and port to the proxy.
 - TLS fields apply only to an HTTPS proxy. `ca` takes precedence over the
   existing `proxyTls.ca`/`caFile` default. Other TLS fields keep Node's defaults
   when omitted; destination TLS remains request-owned.
