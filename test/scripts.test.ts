@@ -24,6 +24,37 @@ function runDocsBuild(cwd: string): SpawnSyncReturns<string> {
   });
 }
 
+test("coverage runner distinguishes a failed probe from unsupported thresholds", () => {
+  const fixture = `
+    import childProcess from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    childProcess.spawnSync = (_file, args) => {
+      if (args.includes("--help")) {
+        return process.argv[1] === "failed"
+          ? { status: 17, stderr: "help probe failed" }
+          : { status: 0, stdout: "--experimental-test-coverage" };
+      }
+      console.log(JSON.stringify(args.filter(arg => arg.includes("coverage"))));
+      return { status: 0 };
+    };
+    syncBuiltinESMExports();
+    await import("./scripts/run-coverage.mjs");
+  `;
+  const run = (probe: string) => spawnSync(process.execPath, ["--input-type=module", "-e", fixture, probe], {
+    cwd: repoRoot, encoding: "utf8",
+  });
+
+  const failed = run("failed");
+  assert.equal(failed.status, 17, failed.stderr);
+  assert.match(failed.stderr, /Unable to inspect Node coverage flags: help probe failed/);
+  assert.equal(failed.stdout, "");
+
+  const partial = run("partial");
+  assert.equal(partial.status, 0, partial.stderr);
+  assert.match(partial.stderr, /Native coverage thresholds are unavailable/);
+  assert.deepEqual(JSON.parse(partial.stdout), ["--experimental-test-coverage"]);
+});
+
 test("docs builder preserves query ampersands in markdown link hrefs", (t) => {
   const fixture = createDocsFixture(t);
   fs.writeFileSync(
