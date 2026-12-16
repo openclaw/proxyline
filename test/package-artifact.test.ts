@@ -87,6 +87,22 @@ test("packed package includes sources and product docs referenced by metadata", 
     }
   }
 
+  // Exercise the public subpath with the runtime absent from this extracted copy.
+  fs.rmSync(path.join(packageRoot, "dist", "runtime.js"));
+  run(process.execPath, [
+    ...(process.versions.bun ? ["--no-install"] : []),
+    "--input-type=module",
+    "--eval",
+    `
+import assert from "node:assert/strict";
+import { isProxylineDispatcher, PROXYLINE_DISPATCHER_BRAND } from "@openclaw/proxyline/dispatcher-brand";
+const brand = Symbol.for("@openclaw/proxyline.dispatcher");
+assert.equal(PROXYLINE_DISPATCHER_BRAND, brand);
+assert.equal(isProxylineDispatcher({ [brand]: true }), true);
+assert.equal(isProxylineDispatcher({ [brand]: 1 }), false);
+`,
+  ], packageRoot);
+
   const consumerRoot = path.join(packDir, "consumer");
   fs.mkdirSync(consumerRoot);
   fs.writeFileSync(
