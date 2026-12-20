@@ -15,7 +15,6 @@ export function discardProxySocket(socket: net.Socket): void {
   socket.destroy();
 }
 
-/** Callers validate the HTTP(S) proxy URL before opening its socket. */
 export function connectToProxy(
   proxy: URL,
   proxyTls: ProxylineTlsOptions | undefined,
