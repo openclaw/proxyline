@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Node request `setTimeout()` and `destroy()` methods bound during proxy setup working after the socket is assigned.
+
 - Fail the coverage check when Node cannot report its supported flags.
 
 - Preserve fenced examples through the end of a documentation page and keep language-tagged fence lines and documentation directives literal inside examples.

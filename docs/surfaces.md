@@ -34,6 +34,8 @@ For HTTP-forward and CONNECT requests, `req.destroy()` or `req.abort()` also can
 
 HTTPS CONNECT agents separate pooled connections by destination TLS settings using Node's HTTPS agent rules. Requests with different CA trust, certificate verification, or client certificates cannot reuse one another's established TLS connections.
 
+You can bind `request.setTimeout` and `request.destroy` while the proxy connection is pending. After the socket is assigned, those bound methods control the active request.
+
 ### TLS identity preservation
 
 When the caller supplied an `https.Agent` with TLS options, the following keys are lifted into the request so the destination TLS handshake still validates correctly:

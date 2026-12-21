@@ -25,6 +25,7 @@ import {
 } from "undici/index.js";
 import {
   createAmbientProxyResolver,
+  isProxyableUrlProtocol,
   EMPTY_PROXY_ENV,
   readProxyEnv,
   type ProxyEnvSnapshot,
@@ -278,13 +279,6 @@ function emit(onEvent: ProxylineOptions["onEvent"], event: ProxylineEvent): void
   } catch {
     // Observer failures must not fail install or leave patched globals unstoppable.
   }
-}
-
-function isProxyableUrlProtocol(protocol: string): boolean {
-  return protocol === "http:" ||
-    protocol === "https:" ||
-    protocol === "ws:" ||
-    protocol === "wss:";
 }
 
 function shouldBypassManagedProxy(
@@ -1305,26 +1299,19 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       )
     : undefined;
 
+  const createNodeAgent = () => stopped || !hasActiveProxy
+    ? createDirectNodeAgent()
+    : createNodeProxyAgent(resolver, proxyCa);
   const handle: ProxylineHandle = {
     mode,
     active: hasActiveProxy,
     ...(redactedProxyUrl ? { proxyUrl: redactedProxyUrl } : {}),
-    createNodeAgent: () => {
-      if (!hasActiveProxy || stopped) {
-        return createDirectNodeAgent();
-      }
-      return createNodeProxyAgent(resolver, proxyCa);
-    },
+    createNodeAgent,
     createUndiciDispatcher: () =>
       stopped || !hasActiveProxy
         ? new DirectAgent(undici)
         : new RoutingDispatcher(resolver, { proxyCa, undici }),
-    createWebSocketAgent: () => {
-      if (!hasActiveProxy || stopped) {
-        return createDirectNodeAgent();
-      }
-      return createNodeProxyAgent(resolver, proxyCa);
-    },
+    createWebSocketAgent: createNodeAgent,
     explain: (url, explainOptions) => {
       const decision =
         stopped

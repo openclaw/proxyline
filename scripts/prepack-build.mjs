@@ -17,16 +17,6 @@ function resolveTypeScriptCompiler() {
   }
 }
 
-function run(command, args, env = {}) {
-  const result = spawnSync(command, args, {
-    stdio: "inherit",
-    env: { ...process.env, ...env },
-  });
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
-  }
-}
-
 const tscBin = resolveTypeScriptCompiler();
 
 if (!tscBin) {
@@ -34,4 +24,6 @@ if (!tscBin) {
   process.exit(1);
 }
 
-run(process.execPath, [tscBin, "-p", "tsconfig.build.json"]);
+const result = spawnSync(process.execPath, [tscBin, "-p", "tsconfig.build.json"], { stdio: "inherit" });
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;

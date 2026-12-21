@@ -5,12 +5,10 @@ Proxyline targets Node.js 22.19.0+. It is published as `@openclaw/proxyline` and
 ## Install
 
 ```bash
-pnpm add @openclaw/proxyline
-# or
-npm install @openclaw/proxyline
-# or
-yarn add @openclaw/proxyline
+pnpm add @openclaw/proxyline undici@^8.12.2
 ```
+
+The application supplies the Undici peer (`>=8.12.2 <9`).
 
 ## Install Proxyline first
 
