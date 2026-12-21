@@ -20,7 +20,7 @@ Proxyline patches the network surfaces a Node process can reach without owning a
 ## Install
 
 ```bash
-pnpm add @openclaw/proxyline
+pnpm add @openclaw/proxyline undici@^8.12.2
 ```
 
 ## Managed Mode

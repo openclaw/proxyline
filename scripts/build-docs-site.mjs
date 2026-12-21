@@ -24,7 +24,7 @@ const productTagline = "Process-global proxy routing for Node.js";
 const productDescription =
   "One install routes node:http, node:https, and undici/fetch through a single explicit policy, with helper agents for WebSocket and HTTP CONNECT traffic. Managed mode fails closed; ambient mode honors HTTP_PROXY / NO_PROXY for tooling compatibility.";
 const productSubtitle = "Explicit egress policy";
-const installCmd = "pnpm add @openclaw/proxyline";
+const installCmd = "pnpm add @openclaw/proxyline undici@^8.12.2";
 
 const sections = [
   ["Start", ["README.md", "getting-started.md"]],
@@ -34,12 +34,10 @@ const sections = [
   ["Reference", ["api-reference.md"]],
 ];
 
-const buildExcludes = [/^index\.md$/];
-
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
-const allPages = allMarkdown(docsDir).map((file) => {
+const allPages = filesWithExtension(docsDir, ".md").map((file) => {
   const rel = path.relative(docsDir, file).replaceAll(path.sep, "/");
   const raw = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   const { frontmatter, body } = parseFrontmatter(raw);
@@ -48,7 +46,7 @@ const allPages = allMarkdown(docsDir).map((file) => {
   return { file, rel, title, outRel: outPath(rel, frontmatter), lines, frontmatter };
 });
 
-const pages = allPages.filter((page) => !buildExcludes.some((re) => re.test(page.rel)));
+const pages = allPages.filter((page) => page.rel !== "index.md");
 assertUniqueOutputPaths(pages);
 const pageMap = new Map(pages.map((page) => [page.rel, page]));
 const permalinkMap = new Map();
@@ -91,49 +89,26 @@ fs.writeFileSync(path.join(outDir, "llms.txt"), llmsTxt(), "utf8");
 console.log(`built docs site: ${path.relative(root, outDir)}`);
 
 function llmsTxt() {
-  const origin = docsOrigin();
-  const source = docsSourceUrl();
-  const name = typeof productName !== "undefined" ? productName : path.basename(root);
-  const description = typeof productDescription !== "undefined" ? productDescription : `${name} documentation index.`;
-  const install = docsInstallHint();
-  const docPages = docsLlmsPages().map((page) => `- ${page.title}: ${pageUrl(origin, page.outRel)}`);
-  const lines = [
-    `# ${name}`,
+  const index = new Set([...orderedPages, ...pages]);
+  const origin = siteBase.replace(/\/$/, "");
+  return [
+    `# ${productName}`,
     "",
-    description,
+    productDescription,
     "",
     "Canonical documentation:",
-    ...docPages,
-  ];
-  if (install) {
-    lines.push("", "Install:", `- ${install}`);
-  }
-  if (source) {
-    lines.push("", `Source: ${source}`);
-  }
-  lines.push("", "Guidance for agents:", "- Prefer the canonical documentation URLs above over README excerpts or package metadata.", "- Fetch only the pages needed for the current task; this is an index, not a full-site corpus.");
-  return `${lines.join("\n")}\n`;
-}
-
-function docsLlmsPages() {
-  const seen = new Set();
-  const ordered = typeof orderedPages !== "undefined" ? orderedPages : [];
-  return [...ordered, ...pages].filter((page) => page.outRel && !seen.has(page.outRel) && seen.add(page.outRel));
-}
-
-function docsOrigin() {
-  const value = (typeof siteBase !== "undefined" && siteBase) || "";
-  return value.replace(/\/$/, "");
-}
-
-function docsSourceUrl() {
-  if (typeof repoBase !== "undefined") return repoBase;
-  return "";
-}
-
-function docsInstallHint() {
-  if (typeof installCmd !== "undefined") return installCmd;
-  return "";
+    ...Array.from(index, page => `- ${page.title}: ${pageUrl(origin, page.outRel)}`),
+    "",
+    "Install:",
+    `- ${installCmd}`,
+    "",
+    `Source: ${repoBase}`,
+    "",
+    "Guidance for agents:",
+    "- Prefer the canonical documentation URLs above over README excerpts or package metadata.",
+    "- Fetch only the pages needed for the current task; this is an index, not a full-site corpus.",
+    "",
+  ].join("\n");
 }
 
 function pageUrl(origin, outRel) {
@@ -204,13 +179,13 @@ function normalizePermalink(value) {
   return "/" + segments.filter(segment => segment !== "" && segment !== ".").join("/");
 }
 
-function allMarkdown(dir) {
+function filesWithExtension(dir, extension) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .flatMap((entry) => {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) return allMarkdown(full);
-      return entry.name.endsWith(".md") ? [full] : [];
+      if (entry.isDirectory()) return filesWithExtension(full, extension);
+      return entry.name.endsWith(extension) ? [full] : [];
     })
     .sort();
 }
@@ -735,7 +710,7 @@ function escapeAttr(value) {
 
 function validateLinks(outputDir) {
   const failures = [];
-  for (const file of allHtml(outputDir)) {
+  for (const file of filesWithExtension(outputDir, ".html")) {
     const html = fs.readFileSync(file, "utf8");
     for (const match of html.matchAll(/href="([^"]+)"/g)) {
       const href = match[1];
@@ -769,15 +744,4 @@ function validateLinks(outputDir) {
   if (failures.length) {
     throw new Error(`broken docs links:\n${failures.join("\n")}`);
   }
-}
-
-function allHtml(dir) {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) return allHtml(full);
-      return entry.name.endsWith(".html") ? [full] : [];
-    })
-    .sort();
 }

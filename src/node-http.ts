@@ -10,14 +10,15 @@ import {
   readProxyEnv,
   readProxyEnvValue,
   resolveAmbientProxyForUrl,
+  splitHostPort,
   type ProxyEnvSnapshot,
 } from "./env.js";
-import { formatConnectAuthority, isSuccessfulConnectStatus, resolveProxyConnectTimeoutMs } from "./connect.js";
+import { formatConnectAuthority, isSuccessfulConnectStatus, DEFAULT_PROXY_CONNECT_TIMEOUT_MS } from "./connect.js";
 import { connectToProxy, discardProxySocket, type ProxyConnectOptions } from "./proxy-socket.js";
 import { ProxylineError, resolveProxyAuthorization, type ProxylineTlsOptions } from "./shared.js";
 import type { ProxylineSurface, ProxyResolver } from "./types.js";
 
-export type NodeHttpRequestOptions = http.RequestOptions & https.RequestOptions & {
+type NodeHttpRequestOptions = http.RequestOptions & https.RequestOptions & {
   agent?: http.Agent | false;
 };
 
@@ -49,12 +50,6 @@ type NodeCreateSocketAgent = http.Agent & {
     callback: (error: Error | null, socket?: net.Socket) => void,
   ): void;
 };
-type RequestSetTimeout = (
-  this: http.ClientRequest,
-  timeout: number,
-  callback?: () => void,
-) => http.ClientRequest;
-type RequestDestroy = (this: http.ClientRequest, error?: Error) => http.ClientRequest;
 type CallerAgentOptions = NodeAgentOptions & {
   // @types/node omits this. Node's Agent still stores it and applies it in addRequest.
   socketPath?: string;
@@ -336,28 +331,8 @@ function requestSurface(
   return isSecureEndpoint(options, stackProtocol) ? "node-https" : "node-http";
 }
 
-function splitHostPort(value: string): { host: string; port?: number } {
-  const bracketed = value.match(/^\[([^\]]+)\](?::(\d+))?$/);
-  if (bracketed) {
-    return {
-      host: bracketed[1] ?? "",
-      ...(bracketed[2] !== undefined ? { port: Number(bracketed[2]) } : {}),
-    };
-  }
-  const lastColon = value.lastIndexOf(":");
-  const hasSingleColon = lastColon !== -1 && value.indexOf(":") === lastColon;
-  if (hasSingleColon) {
-    const possiblePort = value.slice(lastColon + 1);
-    if (/^\d+$/.test(possiblePort)) {
-      return { host: value.slice(0, lastColon), port: Number(possiblePort) };
-    }
-  }
-  return { host: value };
-}
-
 function normalizeProxyTargetHost(host: string): string {
-  const unbracketedHost =
-    host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const unbracketedHost = unbracketHostname(host);
   if (net.isIP(unbracketedHost) !== 0) {
     return unbracketedHost;
   }
@@ -401,6 +376,72 @@ function destinationTlsConnectOptions(
   delete tlsOptions.secureEndpoint;
   delete tlsOptions.agent;
   return tlsOptions;
+}
+
+function pendingRequestHooks(
+  request: http.ClientRequest | undefined,
+  options: NodeAgentRequestOptions,
+  stage: "connection" | "CONNECT",
+  fail: (error: Error) => void,
+) {
+  let active = true;
+  let timer: NodeJS.Timeout | undefined;
+  const onTimeout = () => {
+    if (active) fail(new ProxylineError("CONNECT_FAILED", `proxy ${stage} timed out`));
+  };
+  const onClosed = (error?: Error) => {
+    if (active) fail(error ?? new ProxylineError("CONNECT_FAILED", `request closed before proxy ${stage} completed`));
+  };
+  const arm = (timeout: unknown) => {
+    clearTimeout(timer);
+    const delay = normalizedPositiveInteger(timeout);
+    if (delay === undefined) return;
+    timer = setTimeout(() => {
+      request?.emit("timeout");
+      onTimeout();
+    }, delay);
+    timer.unref();
+  };
+
+  const originalSetTimeout = request?.setTimeout;
+  const originalDestroy = request?.destroy;
+  function setRequestTimeout(this: http.ClientRequest, ms: number, callback?: () => void) {
+    const result = originalSetTimeout?.call(this, ms, callback) ?? this;
+    if (active) arm(ms);
+    return result;
+  }
+  function destroyRequest(this: http.ClientRequest, error?: Error) {
+    const result = originalDestroy?.call(this, error) ?? this;
+    onClosed(error);
+    return result;
+  }
+
+  const start = () => {
+    const requestTimeout = (request as { timeout?: unknown } | undefined)?.timeout;
+    const timeout = options.timeout !== undefined ? options.timeout : requestTimeout;
+    arm(timeout === undefined ? DEFAULT_PROXY_CONNECT_TIMEOUT_MS : timeout);
+    if (!request) return;
+    request.setTimeout = setRequestTimeout;
+    request.destroy = destroyRequest;
+    request.once("timeout", onTimeout);
+    request.once("abort", onClosed);
+    request.once("close", onClosed);
+    request.once("error", onClosed);
+    if (request.destroyed) onClosed();
+  };
+
+  const stop = () => {
+    active = false;
+    clearTimeout(timer);
+    if (!request) return;
+    if (request.setTimeout === setRequestTimeout && originalSetTimeout) request.setTimeout = originalSetTimeout;
+    if (request.destroy === destroyRequest && originalDestroy) request.destroy = originalDestroy;
+    request.off("timeout", onTimeout);
+    request.off("abort", onClosed);
+    request.off("close", onClosed);
+    request.off("error", onClosed);
+  };
+  return { start, stop };
 }
 
 abstract class ProxylineRequestAgent extends http.Agent {
@@ -462,69 +503,13 @@ class ProxylineHttpForwardAgent extends ProxylineRequestAgent {
     // hand an unready TLS proxy socket to plain HTTP forward traffic.
     if (callback !== undefined) {
       this.#pendingConnectSockets.add(socket);
-      let pendingTimeout: ReturnType<typeof setTimeout> | undefined;
       let settled = false;
-      let originalRequestSetTimeout: RequestSetTimeout | undefined;
-      let hookedRequestSetTimeout: RequestSetTimeout | undefined;
-      let originalRequestDestroy: RequestDestroy | undefined;
-      let hookedRequestDestroy: RequestDestroy | undefined;
-
-      const restoreRequestDestroyHook = (): void => {
-        if (
-          request !== undefined &&
-          originalRequestDestroy !== undefined &&
-          request.destroy === hookedRequestDestroy
-        ) {
-          request.destroy = originalRequestDestroy;
-        }
-        originalRequestDestroy = undefined;
-        hookedRequestDestroy = undefined;
-      };
-
-      const startPendingTimeout = (timeoutMs: number): void => {
-        if (pendingTimeout !== undefined) {
-          clearTimeout(pendingTimeout);
-        }
-        pendingTimeout = setTimeout(() => {
-          request?.emit("timeout");
-          if (!settled) {
-            fail(new ProxylineError("CONNECT_FAILED", "proxy connection timed out"));
-          }
-        }, timeoutMs);
-        pendingTimeout.unref?.();
-      };
-
-      const clearPendingTimeout = (): void => {
-        if (pendingTimeout !== undefined) {
-          clearTimeout(pendingTimeout);
-          pendingTimeout = undefined;
-        }
-      };
-
-      const restoreRequestTimeoutHook = (): void => {
-        if (
-          request !== undefined &&
-          originalRequestSetTimeout !== undefined &&
-          request.setTimeout === hookedRequestSetTimeout
-        ) {
-          request.setTimeout = originalRequestSetTimeout;
-        }
-        originalRequestSetTimeout = undefined;
-        hookedRequestSetTimeout = undefined;
-      };
-
       const cleanup = (): void => {
-        clearPendingTimeout();
+        hooks.stop();
         this.#pendingConnectSockets.delete(socket);
-        restoreRequestTimeoutHook();
-        restoreRequestDestroyHook();
         socket.off(this.#proxy.protocol === "https:" ? "secureConnect" : "connect", onConnected);
         socket.off("error", onError);
         socket.off("close", onClosed);
-        request?.off("abort", onRequestClosed);
-        request?.off("close", onRequestClosed);
-        request?.off("error", onRequestClosed);
-        request?.off("timeout", onRequestTimedOut);
       };
       const finish = (error: Error | null): void => {
         if (settled) {
@@ -547,69 +532,11 @@ class ProxylineHttpForwardAgent extends ProxylineRequestAgent {
       const onConnected = (): void => {
         finish(null);
       };
-      const onRequestTimedOut = (): void => {
-        if (!settled) {
-          fail(new ProxylineError("CONNECT_FAILED", "proxy connection timed out"));
-        }
-      };
-      const onRequestClosed = (error?: Error): void => {
-        if (!settled) {
-          fail(error ?? new ProxylineError("CONNECT_FAILED", "request closed before proxy connection completed"));
-        }
-      };
-
-      if (request !== undefined) {
-        originalRequestSetTimeout = request.setTimeout;
-        hookedRequestSetTimeout = function hookedSetTimeout(timeout, callback) {
-          const result = originalRequestSetTimeout?.call(this, timeout, callback) ?? this;
-          const timeoutMs = normalizedPositiveInteger(timeout);
-          if (timeoutMs !== undefined) {
-            startPendingTimeout(timeoutMs);
-          } else {
-            clearPendingTimeout();
-          }
-          return result;
-        };
-        request.setTimeout = hookedRequestSetTimeout;
-      }
-
-      // Prefer explicit agent/request timeout. Default 30s only when both are omitted.
-      // Explicit values go through normalizedPositiveInteger first so fractional/invalid
-      // timeouts keep the historical no-pending-timer behavior (not Math.trunc to 1ms).
-      const requestTimeout = (request as { timeout?: unknown } | undefined)?.timeout;
-      const rawTimeout = options.timeout !== undefined ? options.timeout : requestTimeout;
-      if (rawTimeout === undefined) {
-        const connectTimeoutMs = resolveProxyConnectTimeoutMs(undefined);
-        if (connectTimeoutMs !== undefined) {
-          startPendingTimeout(connectTimeoutMs);
-        }
-      } else {
-        const timeoutMs = normalizedPositiveInteger(rawTimeout);
-        if (timeoutMs !== undefined) {
-          startPendingTimeout(timeoutMs);
-        }
-      }
-      request?.once("timeout", onRequestTimedOut);
-
+      const hooks = pendingRequestHooks(request, options, "connection", fail);
       socket.once(this.#proxy.protocol === "https:" ? "secureConnect" : "connect", onConnected);
       socket.once("error", onError);
       socket.once("close", onClosed);
-      // Node defers ClientRequest.destroy() until the async socket callback.
-      if (request !== undefined) {
-        originalRequestDestroy = request.destroy;
-        hookedRequestDestroy = function hookedDestroy(this: http.ClientRequest, error?: Error) {
-          const result = originalRequestDestroy?.call(this, error) ?? this;
-          onRequestClosed(error);
-          return result;
-        };
-        request.destroy = hookedRequestDestroy;
-      }
-      request?.once("abort", onRequestClosed);
-      request?.once("close", onRequestClosed);
-      request?.once("error", onRequestClosed);
-      if (request?.destroyed) {
-        onRequestClosed();
-      }
+      hooks.start();
       return undefined as unknown as net.Socket;
     }
     return socket;
@@ -659,58 +586,9 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
 
     const proxySocket = connectToProxy(this.#proxy, this.#proxyTls, this.#proxyConnect);
     this.#pendingConnectSockets.add(proxySocket);
-    let pendingTimeout: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
     const response = new ConnectResponseReader();
-    let originalRequestSetTimeout: RequestSetTimeout | undefined;
-    let hookedRequestSetTimeout: RequestSetTimeout | undefined;
-    let originalRequestDestroy: RequestDestroy | undefined;
-    let hookedRequestDestroy: RequestDestroy | undefined;
     let tlsSocket: tls.TLSSocket | undefined;
-
-    const startPendingTimeout = (timeoutMs: number): void => {
-      if (pendingTimeout !== undefined) {
-        clearTimeout(pendingTimeout);
-      }
-      pendingTimeout = setTimeout(() => {
-        request?.emit("timeout");
-        if (!settled) {
-          fail(new ProxylineError("CONNECT_FAILED", "proxy CONNECT timed out"));
-        }
-      }, timeoutMs);
-      pendingTimeout.unref?.();
-    };
-
-    const clearPendingTimeout = (): void => {
-      if (pendingTimeout !== undefined) {
-        clearTimeout(pendingTimeout);
-        pendingTimeout = undefined;
-      }
-    };
-
-    const restoreRequestTimeoutHook = (): void => {
-      if (
-        request !== undefined &&
-        originalRequestSetTimeout !== undefined &&
-        request.setTimeout === hookedRequestSetTimeout
-      ) {
-        request.setTimeout = originalRequestSetTimeout;
-      }
-      originalRequestSetTimeout = undefined;
-      hookedRequestSetTimeout = undefined;
-    };
-
-    const restoreRequestDestroyHook = (): void => {
-      if (
-        request !== undefined &&
-        originalRequestDestroy !== undefined &&
-        request.destroy === hookedRequestDestroy
-      ) {
-        request.destroy = originalRequestDestroy;
-      }
-      originalRequestDestroy = undefined;
-      hookedRequestDestroy = undefined;
-    };
 
     const cleanupProxyHandshakeListeners = (): void => {
       proxySocket.off("data", onData);
@@ -722,18 +600,12 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
     };
 
     const cleanup = (): void => {
-      clearPendingTimeout();
+      hooks.stop();
       this.#pendingConnectSockets.delete(proxySocket);
       if (tlsSocket !== undefined) {
         this.#pendingConnectSockets.delete(tlsSocket);
       }
-      restoreRequestTimeoutHook();
-      restoreRequestDestroyHook();
       cleanupProxyHandshakeListeners();
-      request?.off("abort", onRequestClosed);
-      request?.off("close", onRequestClosed);
-      request?.off("error", onRequestClosed);
-      request?.off("timeout", onRequestTimedOut);
     };
 
     const finish = (error: Error | null, socket: net.Socket): void => {
@@ -831,72 +703,13 @@ class ProxylineConnectAgent extends ProxylineRequestAgent {
       fail(new ProxylineError("CONNECT_FAILED", "proxy socket closed before CONNECT completed"));
     };
 
-    const onRequestClosed = (error?: Error): void => {
-      if (!settled) {
-        fail(error ?? new ProxylineError("CONNECT_FAILED", "request closed before proxy CONNECT completed"));
-      }
-    };
-
-    const onRequestTimedOut = (): void => {
-      if (!settled) {
-        fail(new ProxylineError("CONNECT_FAILED", "proxy CONNECT timed out"));
-      }
-    };
-
-    if (request !== undefined) {
-      originalRequestSetTimeout = request.setTimeout;
-      hookedRequestSetTimeout = function hookedSetTimeout(timeout, callback) {
-        const result = originalRequestSetTimeout?.call(this, timeout, callback) ?? this;
-        const timeoutMs = normalizedPositiveInteger(timeout);
-        if (timeoutMs !== undefined) {
-          startPendingTimeout(timeoutMs);
-        } else {
-          clearPendingTimeout();
-        }
-        return result;
-      };
-      request.setTimeout = hookedRequestSetTimeout;
-    }
-
-    // Prefer explicit agent/request timeout. Default 30s only when both are omitted.
-    // Explicit values go through normalizedPositiveInteger first so fractional/invalid
-    // timeouts keep the historical no-pending-timer behavior (not Math.trunc to 1ms).
-    const requestTimeout = (request as { timeout?: unknown } | undefined)?.timeout;
-    const rawTimeout = options.timeout !== undefined ? options.timeout : requestTimeout;
-    if (rawTimeout === undefined) {
-      const connectTimeoutMs = resolveProxyConnectTimeoutMs(undefined);
-      if (connectTimeoutMs !== undefined) {
-        startPendingTimeout(connectTimeoutMs);
-      }
-    } else {
-      const timeoutMs = normalizedPositiveInteger(rawTimeout);
-      if (timeoutMs !== undefined) {
-        startPendingTimeout(timeoutMs);
-      }
-    }
-    request?.once("timeout", onRequestTimedOut);
-    // Node defers ClientRequest.destroy() until the async socket callback.
-    if (request !== undefined) {
-      originalRequestDestroy = request.destroy;
-      hookedRequestDestroy = function hookedDestroy(this: http.ClientRequest, error?: Error) {
-        const result = originalRequestDestroy?.call(this, error) ?? this;
-        onRequestClosed(error);
-        return result;
-      };
-      request.destroy = hookedRequestDestroy;
-    }
-    request?.once("abort", onRequestClosed);
-    request?.once("close", onRequestClosed);
-    request?.once("error", onRequestClosed);
-    if (request?.destroyed) {
-      onRequestClosed();
-    }
-
+    const hooks = pendingRequestHooks(request, options, "CONNECT", fail);
     proxySocket.once(this.#proxy.protocol === "https:" ? "secureConnect" : "connect", onConnected);
     proxySocket.on("data", onData);
     proxySocket.once("error", onError);
     proxySocket.once("end", onClosed);
     proxySocket.once("close", onClosed);
+    hooks.start();
 
     return undefined as unknown as net.Socket;
   }

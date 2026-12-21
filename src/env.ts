@@ -1,17 +1,14 @@
 import { formatUrl, redactProxyUrl } from "./shared.js";
 import type { ProxyResolver } from "./types.js";
 
-export type ProxyEnvKey =
-  | "HTTP_PROXY"
-  | "HTTPS_PROXY"
-  | "ALL_PROXY"
-  | "NO_PROXY"
-  | "http_proxy"
-  | "https_proxy"
-  | "all_proxy"
-  | "no_proxy";
-
-type LowerProxyEnvKey = "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy";
+const upperKeys = {
+  http_proxy: "HTTP_PROXY",
+  https_proxy: "HTTPS_PROXY",
+  all_proxy: "ALL_PROXY",
+  no_proxy: "NO_PROXY",
+} as const;
+type LowerProxyEnvKey = keyof typeof upperKeys;
+type ProxyEnvKey = LowerProxyEnvKey | (typeof upperKeys)[LowerProxyEnvKey];
 
 export type ProxyEnvSnapshot = Readonly<Record<ProxyEnvKey, string | undefined>>;
 
@@ -44,28 +41,11 @@ function normalizeEnvValue(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function upperProxyEnvKey(key: LowerProxyEnvKey): ProxyEnvKey {
-  switch (key) {
-    case "http_proxy":
-      return "HTTP_PROXY";
-    case "https_proxy":
-      return "HTTPS_PROXY";
-    case "all_proxy":
-      return "ALL_PROXY";
-    case "no_proxy":
-      return "NO_PROXY";
-  }
-}
-
 export function readProxyEnvValue(
   env: ProxyEnvSnapshot,
   key: LowerProxyEnvKey,
 ): string | undefined {
-  return normalizeEnvValue(env[key]) ?? normalizeEnvValue(env[upperProxyEnvKey(key)]);
-}
-
-export function proxyUrlWithDefaultScheme(proxyUrl: string): string {
-  return proxyUrl.includes("://") ? proxyUrl : `http://${proxyUrl}`;
+  return normalizeEnvValue(env[key]) ?? normalizeEnvValue(env[upperKeys[key]]);
 }
 
 function normalizeAmbientProxyUrl(proxyUrl: string | undefined): string | undefined {
@@ -73,7 +53,7 @@ function normalizeAmbientProxyUrl(proxyUrl: string | undefined): string | undefi
     return undefined;
   }
   try {
-    const url = new URL(proxyUrlWithDefaultScheme(proxyUrl));
+    const url = new URL(proxyUrl.includes("://") ? proxyUrl : `http://${proxyUrl}`);
     return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
   } catch {
     return undefined;
@@ -105,7 +85,7 @@ function matchesNoProxy(url: URL, env: ProxyEnvSnapshot): boolean {
     if (!rawEntry) {
       continue;
     }
-    const { host: parsedHost, port: entryPort } = parseNoProxyEntry(rawEntry);
+    const { host: parsedHost, port: entryPort } = splitHostPort(rawEntry);
     let entryHost = normalizeNoProxyHost(parsedHost);
     if (entryPort !== undefined && entryPort !== port) {
       continue;
@@ -145,7 +125,7 @@ function normalizeNoProxyHost(hostname: string): string {
     : normalized;
 }
 
-function parseNoProxyEntry(entry: string): { host: string; port?: number } {
+export function splitHostPort(entry: string): { host: string; port?: number } {
   const bracketedIpv6 = entry.match(/^\[([^\]]+)\](?::(\d+))?$/);
   if (bracketedIpv6) {
     return {
@@ -179,8 +159,8 @@ function proxyEnvKeyForProtocol(protocol: string): LowerProxyEnvKey | undefined 
   return undefined;
 }
 
-function supportsProxyForUrlProtocol(protocol: string): boolean {
-  return protocol === "http:" || protocol === "https:" || protocol === "ws:" || protocol === "wss:";
+export function isProxyableUrlProtocol(protocol: string): boolean {
+  return proxyEnvKeyForProtocol(protocol) !== undefined;
 }
 
 function resolveAmbientProxyEnvValue(
@@ -206,7 +186,7 @@ export function resolveAmbientProxyForUrl(
     return undefined;
   }
   const protocol = parsedUrl.protocol;
-  if (!supportsProxyForUrlProtocol(protocol)) {
+  if (!isProxyableUrlProtocol(protocol)) {
     return undefined;
   }
   if (matchesNoProxy(parsedUrl, env)) {
@@ -224,12 +204,13 @@ export function createAmbientProxyResolver(env: ProxyEnvSnapshot): ProxyResolver
     active: configuredProxy !== undefined,
     describeProxy: () =>
       configuredProxy
-        ? redactProxyUrl(proxyUrlWithDefaultScheme(configuredProxy))
+        ? redactProxyUrl(configuredProxy)
         : undefined,
     explain: (url, surface) => {
       const formattedUrl = formatUrl(url);
       const parsedUrl = new URL(formattedUrl);
-      const proxyUrl = resolveAmbientProxyForUrl(formattedUrl, env);
+      const exempt = isProxyableUrlProtocol(parsedUrl.protocol) && matchesNoProxy(parsedUrl, env);
+      const proxyUrl = exempt ? undefined : configuredProxyForProtocol(env, parsedUrl.protocol);
       if (proxyUrl !== undefined) {
         return {
           kind: "proxied",
@@ -241,7 +222,7 @@ export function createAmbientProxyResolver(env: ProxyEnvSnapshot): ProxyResolver
       }
       return {
         kind: "direct",
-        reason: supportsProxyForUrlProtocol(parsedUrl.protocol) && matchesNoProxy(parsedUrl, env)
+        reason: exempt
           ? "no-proxy-match"
           : "ambient-proxy-not-configured",
         surface,

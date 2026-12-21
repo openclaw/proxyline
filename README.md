@@ -1,4 +1,4 @@
-# Proxyline 🌐 — Keep every Node request in line.
+# Proxyline
 
 [![CI](https://img.shields.io/github/actions/workflow/status/openclaw/proxyline/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/openclaw/proxyline/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/%40openclaw%2Fproxyline?style=flat-square)](https://www.npmjs.com/package/@openclaw/proxyline)
@@ -91,18 +91,7 @@ Proxyline is a Node-process runtime, not an operating-system sandbox. Raw `net` 
 
 Read the [security model](./docs/security.md) before treating managed mode as an enforcement boundary.
 
-## Documentation
-
-- [Getting Started](./docs/getting-started.md)
-- [Modes](./docs/modes.md)
-- [Surfaces](./docs/surfaces.md)
-- [API Reference](./docs/api-reference.md)
-- [Environment Variables](./docs/environment-variables.md)
-- [Proxy TLS](./docs/proxy-tls.md)
-- [Observability](./docs/observability.md)
-- [Security](./docs/security.md)
-- [Troubleshooting](./docs/troubleshooting.md)
-- [Testing](./docs/testing.md)
+See the [documentation index](./docs/README.md) for setup, troubleshooting and testing.
 
 ## Development
 

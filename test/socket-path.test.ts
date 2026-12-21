@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { installGlobalProxy } from "../src/index.js";
+import { withProxyEnv } from "./support/proxy-env.js";
 import { createProxyTestCertificate } from "./support/proxy-cert.js";
 
 function request(
@@ -65,24 +66,9 @@ for (const mode of ["managed", "ambient"] as const) {
             proxyServer.listen(0, "127.0.0.1");
             await once(proxyServer, "listening");
             const proxyUrl = `http://127.0.0.1:${(proxyServer.address() as AddressInfo).port}`;
-            if (mode === "managed") {
-              runtime = installGlobalProxy({ mode, proxyUrl });
-            } else {
-              const names = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-                "http_proxy", "https_proxy", "all_proxy", "no_proxy"] as const;
-              const previous = names.map((name) => process.env[name]);
-              try {
-                for (const name of names) delete process.env[name];
-                process.env.HTTP_PROXY = proxyUrl;
-                process.env.HTTPS_PROXY = proxyUrl;
-                runtime = installGlobalProxy({ mode });
-              } finally {
-                names.forEach((name, index) => {
-                  if (previous[index] === undefined) delete process.env[name];
-                  else process.env[name] = previous[index];
-                });
-              }
-            }
+            runtime = mode === "managed"
+              ? installGlobalProxy({ mode, proxyUrl })
+              : withProxyEnv({ HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl }, () => installGlobalProxy({ mode }));
             const client = secure ? https : http;
             const response = await request(client, {
               ...(socketPathSource === "request"

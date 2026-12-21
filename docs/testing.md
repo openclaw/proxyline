@@ -10,10 +10,11 @@ The lab lives in `test/support/proxy-lab.ts`. It is not exported from the packag
 pnpm check       # build + typecheck + coverage-gated tests
 pnpm test        # build + unit, integration, and package-entrypoint tests
 pnpm coverage    # build + tests with native Node source coverage
-pnpm typecheck   # type-only
+pnpm typecheck   # build + typecheck
 ```
 
-`pnpm test` builds `dist/`, then runs `node --test` via `tsx` against `test/index.test.ts` (unit), `test/e2e.test.ts` (integration), and `test/package.test.ts` (package entrypoint).
+Both `pnpm test` and `pnpm check` build `dist/`, run the unit, proxy lab, local socket, package, script and release tests, then check the packed artifacts. Use a temporary directory outside the checkout so the standalone bundle cannot resolve the project's installed dependencies.
+
 `pnpm check` enforces native Node coverage for `src/**/*.ts` with thresholds of 85% lines, 80% branches, and 80% functions on Node versions that expose native threshold flags.
 CI runs that check on Ubuntu, macOS, and Windows across Node 22.19.0, 24, and 26; Node 22.19.0 keeps the declared minimum covered with native coverage enabled.
 
@@ -75,4 +76,4 @@ test("explain says the proxy is being used", () => {
 
 Always call `stop()` in `finally`. The runtime is process-global; a leaked install causes the next test's `installProxyline` to throw `RUNTIME_ALREADY_ACTIVE`.
 
-For ambient-mode tests, scope environment changes with a helper that snapshots and restores `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (and their lowercase forms). See `test/e2e.test.ts` for the `withProxyEnv` helper used by the suite.
+For ambient-mode tests, scope environment changes with a helper that snapshots and restores `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (and their lowercase forms). Use `withProxyEnv` from `test/support/proxy-env.ts` around synchronous installation. The runtime captures that environment before the helper restores it.

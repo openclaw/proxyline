@@ -17,8 +17,8 @@ Two parts of your code called `installProxyline` without an intervening `stop()`
 Returned by `openProxyConnectTunnel`. Inspect the message for the immediate cause:
 
 - `proxy CONNECT timed out after Nms` — bump `timeoutMs` or check connectivity to the proxy.
-- A status line such as `HTTP/1.1 407 Proxy Authentication Required` — include credentials in `proxyUrl`.
-- A status line such as `HTTP/1.1 403 Forbidden` — the proxy refused the destination.
+- A status line such as `HTTP/1.1 407` — include credentials in `proxyUrl`.
+- A status line such as `HTTP/1.1 403` — the proxy refused the destination.
 - `proxy socket closed before CONNECT response` — the proxy disconnected. Often a TLS mismatch; verify `proxyTls.ca`.
 - `proxy CONNECT response headers exceeded 16384 bytes` — defensive cap. Unexpected from a normal proxy.
 

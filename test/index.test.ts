@@ -326,65 +326,27 @@ test("retiring a Node request owner during agent creation releases the new agent
   assert.equal(owner.agents.size, 0);
 });
 
-test("node HTTPS method patch uses option host overrides for destination SNI", () => {
-  let captured: Record<string, unknown> | undefined;
-  const request = {
-    once() {
-      return request;
-    },
-  } as unknown as http.ClientRequest;
-  const method = bindNodeHttpMethod(
-    (() => request) as typeof http.request,
-    (options) => {
-      captured = { ...options };
-      return new http.Agent();
-    },
-  );
-
-  method(new URL("https://url-host.example/"), { hostname: "option-host.example" });
-
-  assert.equal(captured?.servername, "option-host.example");
-});
-
-test("node HTTPS method patch keeps URL host SNI when URL options use host", () => {
-  let captured: Record<string, unknown> | undefined;
-  const request = {
-    once() {
-      return request;
-    },
-  } as unknown as http.ClientRequest;
-  const method = bindNodeHttpMethod(
-    (() => request) as typeof http.request,
-    (options) => {
-      captured = { ...options };
-      return new http.Agent();
-    },
-  );
-
-  method(new URL("https://url-host.example/"), { host: "[::1]:443" });
-
-  assert.equal(captured?.servername, "url-host.example");
-});
-
-test("node HTTPS method patch avoids destination SNI for bracketed IP host requests", () => {
-  let captured: Record<string, unknown> | undefined;
-  const request = {
-    once() {
-      return request;
-    },
-  } as unknown as http.ClientRequest;
-  const method = bindNodeHttpMethod(
-    (() => request) as typeof http.request,
-    (options) => {
-      captured = { ...options };
-      return new http.Agent();
-    },
-  );
-
-  method({ protocol: "https:", host: "[::1]:443" });
-
-  assert.equal(captured?.servername, undefined);
-});
+for (const [name, options, expected] of [
+  ["hostname overrides the URL", { hostname: "option-host.example" }, "option-host.example"],
+  ["host preserves the URL hostname", { host: "[::1]:443" }, "url-host.example"],
+  ["IP literals omit SNI", { protocol: "https:", host: "[::1]:443" }, undefined],
+] as const) {
+  test(`node HTTPS destination SNI: ${name}`, () => {
+    const names: Array<string | undefined> = [];
+    const method = bindNodeHttpMethod(
+      (() => { throw new Error("request captured"); }) as typeof http.request,
+      (request) => {
+        names.push(request.servername);
+        return new http.Agent();
+      },
+    );
+    assert.throws(() => {
+      if ("protocol" in options) method(options);
+      else method(new URL("https://url-host.example/"), options);
+    }, /request captured/);
+    assert.deepEqual(names, [expected]);
+  });
+}
 
 test("managed mode reuses compatible active runtime and replaces on request", () => {
   const bypassPolicy = ({ url }: { url: string }) => new URL(url).hostname === "gateway.localhost";
@@ -614,51 +576,29 @@ test("stopped helper undici dispatchers preserve zero timeout options", async ()
   }
 });
 
-test("managed undici helper close and destroy callbacks mark dispatchers closed", async () => {
-  const proxy = installGlobalProxy({
-    mode: "managed",
-    proxyUrl: "http://127.0.0.1:9",
+for (const mode of ["managed", "ambient"] as const) {
+  test(`${mode} undici helper close and destroy callbacks mark dispatchers closed`, async (t) => {
+    const proxyUrl = "http://127.0.0.1:9";
+    const proxy = mode === "managed"
+      ? installGlobalProxy({ mode, proxyUrl })
+      : withProxyEnv({ HTTP_PROXY: proxyUrl }, () => installGlobalProxy({ mode }));
+    t.after(() => proxy.stop());
+    const closed = proxy.createUndiciDispatcher();
+    await new Promise<void>(resolve => closed.close(resolve));
+    assert.throws(() => closed.dispatch(dispatchOptions, closedDispatchHandler()));
+
+    const destroyed = proxy.createUndiciDispatcher();
+    const cause = new Error("destroyed by test");
+    await new Promise<void>(resolve => destroyed.destroy(cause, resolve));
+    const errors: Error[] = [];
+    for (const dispatcher of [closed, destroyed]) {
+      assert.equal(dispatcher.dispatch(dispatchOptions, closedDispatchHandler(error => errors.push(error))), false);
+    }
+    assert.equal(errors.length, 2);
+    assert.ok(errors[0] instanceof Error);
+    assert.equal(errors[1], cause);
   });
-  try {
-    const closedDispatcher = proxy.createUndiciDispatcher();
-    await new Promise<void>((resolve) => {
-      closedDispatcher.close(resolve);
-    });
-
-    assert.throws(() => closedDispatcher.dispatch(dispatchOptions, closedDispatchHandler()));
-    let closedError: Error | undefined;
-    assert.equal(
-      closedDispatcher.dispatch(
-        dispatchOptions,
-        closedDispatchHandler((error) => {
-          closedError = error;
-        }),
-      ),
-      false,
-    );
-    assert.ok(closedError);
-
-    const destroyedDispatcher = proxy.createUndiciDispatcher();
-    const destroyedCause = new Error("destroyed by test");
-    await new Promise<void>((resolve) => {
-      destroyedDispatcher.destroy(destroyedCause, resolve);
-    });
-
-    let destroyedError: Error | undefined;
-    assert.equal(
-      destroyedDispatcher.dispatch(
-        dispatchOptions,
-        closedDispatchHandler((error) => {
-          destroyedError = error;
-        }),
-      ),
-      false,
-    );
-    assert.equal(destroyedError, destroyedCause);
-  } finally {
-    proxy.stop();
-  }
-});
+}
 
 test("a request error handler can join destruction while other origins are pending", async () => {
   const handle = installProxyline({ mode: "managed", proxyUrl: "http://127.0.0.1:9" });
@@ -707,73 +647,16 @@ test("dispatch stops when the bypass callback destroys its dispatcher", async ()
   }
 });
 
-test("ambient mode can be inactive and explain direct routing", () => {
-  const proxy = installProxyline({ mode: "ambient" });
-
-  const decision = proxy.explain("https://api.example.com/");
-
-  assert.equal(proxy.active, false);
-  assert.equal(decision.kind, "direct");
-  assert.equal(decision.reason, "ambient-proxy-not-configured");
-});
-
-test("ambient undici helper close and destroy callbacks mark dispatchers closed", async () => {
-  const proxy = withProxyEnv({ HTTP_PROXY: "http://127.0.0.1:9" }, () =>
-    installGlobalProxy({ mode: "ambient" }),
-  );
-  try {
-    const closedDispatcher = proxy.createUndiciDispatcher();
-    await new Promise<void>((resolve) => {
-      closedDispatcher.close(resolve);
-    });
-
-    assert.throws(() => closedDispatcher.dispatch(dispatchOptions, closedDispatchHandler()));
-    let closedError: Error | undefined;
-    assert.equal(
-      closedDispatcher.dispatch(
-        dispatchOptions,
-        closedDispatchHandler((error) => {
-          closedError = error;
-        }),
-      ),
-      false,
-    );
-    assert.ok(closedError);
-
-    const destroyedDispatcher = proxy.createUndiciDispatcher();
-    const destroyedCause = new Error("destroyed by test");
-    await new Promise<void>((resolve) => {
-      destroyedDispatcher.destroy(destroyedCause, resolve);
-    });
-
-    let destroyedError: Error | undefined;
-    assert.equal(
-      destroyedDispatcher.dispatch(
-        dispatchOptions,
-        closedDispatchHandler((error) => {
-          destroyedError = error;
-        }),
-      ),
-      false,
-    );
-    assert.equal(destroyedError, destroyedCause);
-  } finally {
-    proxy.stop();
-  }
-});
-
-test("ambient mode ignores explicit proxyUrl", () => {
-  const proxy = installProxyline({
-    mode: "ambient",
-    proxyUrl: "https://proxy.example:8443",
+for (const options of [{}, { proxyUrl: "https://proxy.example:8443" }]) {
+  test(`ambient mode stays inactive without env proxies${options.proxyUrl ? " even with proxyUrl" : ""}`, (t) => {
+    const proxy = withProxyEnv({}, () => installProxyline({ mode: "ambient", ...options }));
+    t.after(() => proxy.stop());
+    const decision = proxy.explain("https://api.example.com/");
+    assert.equal(proxy.active, false);
+    assert.equal(decision.kind, "direct");
+    assert.equal(decision.reason, "ambient-proxy-not-configured");
   });
-
-  const decision = proxy.explain("https://api.example.com/");
-
-  assert.equal(proxy.active, false);
-  assert.equal(decision.kind, "direct");
-  assert.equal(decision.reason, "ambient-proxy-not-configured");
-});
+}
 
 test("ambient mode treats lower-case proxy env as higher precedence", () => {
   const proxy = withProxyEnv(

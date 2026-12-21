@@ -8,7 +8,7 @@ import net, { type AddressInfo } from "node:net";
 import { Duplex } from "node:stream";
 import tls from "node:tls";
 import { URL } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { Agent as UndiciAgent, Dispatcher, errors as undiciErrors, Pool as UndiciPool, fetch, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import WebSocket from "ws";
 import { createWebSocketServer } from "./support/ws-server.js";
@@ -24,81 +24,49 @@ import type { ProxyResolver } from "../src/types.js";
 import { startProxyLab } from "./support/proxy-lab.js";
 import { createProxyTestCertificate } from "./support/proxy-cert.js";
 
-async function readHttp(url: string, agent?: http.Agent): Promise<{ status: number; body: string }> {
-  return await new Promise((resolve, reject) => {
-    const req = http.get(url, agent ? { agent } : {}, (res) => {
+function fixedProxy(proxyUrl: string): ProxyResolver {
+  return {
+    active: true,
+    describeProxy: () => proxyUrl,
+    explain: () => assert.fail("unexpected explain call"),
+    getProxyForUrl: () => proxyUrl,
+  };
+}
+
+function readResponse(
+  start: (receive: (response: http.IncomingMessage) => void) => http.ClientRequest,
+  timeoutTarget?: string,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = start((res) => {
       let body = "";
       res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        body += chunk;
-      });
-      res.on("end", () => {
-        resolve({ status: res.statusCode ?? 0, body });
-      });
+      res.on("data", chunk => { body += chunk; });
+      res.on("error", reject);
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
     });
+    if (timeoutTarget !== undefined) {
+      req.on("timeout", () => req.destroy(new Error(`HTTPS request timed out for ${timeoutTarget}`)));
+    }
     req.on("error", reject);
   });
 }
 
-async function readHttpOptions(
-  options: http.RequestOptions,
-): Promise<{ status: number; body: string }> {
-  return await new Promise((resolve, reject) => {
-    const req = http.get(options, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        body += chunk;
-      });
-      res.on("end", () => {
-        resolve({ status: res.statusCode ?? 0, body });
-      });
-    });
-    req.on("error", reject);
-  });
+function readHttp(url: string, agent?: http.Agent) {
+  return readResponse(receive => http.get(url, agent ? { agent } : {}, receive));
 }
 
-async function readHttps(
-  url: string,
-  options: https.RequestOptions = {},
-): Promise<{ status: number; body: string }> {
-  return await new Promise((resolve, reject) => {
-    const req = https.get(url, { ...options, timeout: options.timeout ?? 2_000 }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        body += chunk;
-      });
-      res.on("end", () => {
-        resolve({ status: res.statusCode ?? 0, body });
-      });
-    });
-    req.on("timeout", () => {
-      req.destroy(new Error(`HTTPS request timed out for ${url}`));
-    });
-    req.on("error", reject);
-  });
+function readHttpOptions(options: http.RequestOptions) {
+  return readResponse(receive => http.get(options, receive));
 }
 
-async function readHttpsOptions(
-  options: https.RequestOptions,
-): Promise<{ status: number; body: string }> {
-  return await new Promise((resolve, reject) => {
-    const req = https.get({ ...options, timeout: options.timeout ?? 2_000 }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        body += chunk;
-      });
-      res.on("end", () => {
-        resolve({ status: res.statusCode ?? 0, body });
-      });
-    });
-    req.on("timeout", () => {
-      req.destroy(new Error(`HTTPS request timed out for ${String(options.host ?? options.hostname)}`));
-    });
-    req.on("error", reject);
-  });
+function readHttps(url: string, options: https.RequestOptions = {}) {
+  return readResponse(receive => https.get(url, { ...options, timeout: options.timeout ?? 2_000 }, receive), url);
+}
+
+function readHttpsOptions(options: https.RequestOptions) {
+  return readResponse(receive => https.get({ ...options, timeout: options.timeout ?? 2_000 }, receive),
+    String(options.host ?? options.hostname));
 }
 
 function pinnedProxyLookup(expectedHostname: string): net.LookupFunction {
@@ -136,16 +104,30 @@ async function withConnectRecorder<T>(
   try {
     return await run(`http://127.0.0.1:${address.port}`, authorities);
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      proxy.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    await proxy[Symbol.asyncDispose]();
   }
+}
+
+function shortenDefaultTimeout(t: TestContext): number[] {
+  const originalSetTimeout = globalThis.setTimeout;
+  const observedTimeouts: number[] = [];
+  t.mock.method(
+    globalThis,
+    "setTimeout",
+    ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      observedTimeouts.push(delay ?? 0);
+      return originalSetTimeout(callback, delay === 30_000 ? 20 : delay, ...args);
+    }) as typeof setTimeout,
+  );
+  return observedTimeouts;
+}
+
+async function waitForSocketCount(sockets: ReadonlySet<Duplex>, expected: number) {
+  const deadline = performance.now() + 2_000;
+  while (sockets.size !== expected && performance.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(sockets.size, expected);
 }
 
 async function withStalledConnectProxy<T>(
@@ -174,15 +156,7 @@ async function withStalledConnectProxy<T>(
     for (const socket of allSockets) {
       socket.destroy();
     }
-    await new Promise<void>((resolve, reject) => {
-      proxyServer.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    await proxyServer[Symbol.asyncDispose]();
   }
 }
 
@@ -204,15 +178,7 @@ async function withStalledTlsProxy<T>(
     for (const socket of activeSockets) {
       socket.destroy();
     }
-    await new Promise<void>((resolve, reject) => {
-      proxyServer.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    await proxyServer[Symbol.asyncDispose]();
   }
 }
 
@@ -467,15 +433,7 @@ test("managed mode uses port 443 for default-port node:https CONNECT targets", a
 
 test("node helper agents route object-form HTTPS requests as secure endpoints", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
     try {
       await assert.rejects(
         readHttpsOptions({
@@ -492,105 +450,30 @@ test("node helper agents route object-form HTTPS requests as secure endpoints", 
   });
 });
 
-test("node CONNECT agents reject unsafe object-form HTTPS hosts before proxying", async () => {
-  await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
-    try {
-      await assert.rejects(
-        readHttpsOptions({
-          agent,
-          headers: { host: "safe.example" },
-          hostname: "evil.example\r\nProxy-Authorization: injected",
-          path: "/allowed",
-          timeout: 1_000,
-        }),
-        (error: unknown) =>
-          error instanceof ProxylineError && error.code === "INVALID_CONNECT_TARGET",
-      );
-      assert.deepEqual(authorities, []);
-    } finally {
-      agent.destroy();
-    }
+for (const [name, options] of [
+  ["line breaks", { hostname: "evil.example\r\nProxy-Authorization: injected", headers: { host: "safe.example" } }],
+  ["path delimiters", { hostname: "evil.example/path" }],
+  ["tabs", { hostname: "evil\thost.example" }],
+] as const) {
+  test(`node CONNECT agents reject ${name} in HTTPS hosts before proxying`, async () => {
+    await withConnectRecorder(async (proxyUrl, authorities) => {
+      const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
+      try {
+        await assert.rejects(
+          readHttpsOptions({ agent, ...options, path: "/allowed", timeout: 1_000 }),
+          (error: unknown) => error instanceof ProxylineError && error.code === "INVALID_CONNECT_TARGET",
+        );
+        assert.deepEqual(authorities, []);
+      } finally {
+        agent.destroy();
+      }
+    });
   });
-});
-
-test("node CONNECT agents reject delimiter-truncated object-form HTTPS hosts", async () => {
-  await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
-    try {
-      await assert.rejects(
-        readHttpsOptions({
-          agent,
-          hostname: "evil.example/path",
-          path: "/allowed",
-          timeout: 1_000,
-        }),
-        (error: unknown) =>
-          error instanceof ProxylineError && error.code === "INVALID_CONNECT_TARGET",
-      );
-      assert.deepEqual(authorities, []);
-    } finally {
-      agent.destroy();
-    }
-  });
-});
-
-test("node CONNECT agents reject control-truncated object-form HTTPS hosts", async () => {
-  await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
-    try {
-      await assert.rejects(
-        readHttpsOptions({
-          agent,
-          hostname: "evil\thost.example",
-          path: "/allowed",
-          timeout: 1_000,
-        }),
-        (error: unknown) =>
-          error instanceof ProxylineError && error.code === "INVALID_CONNECT_TARGET",
-      );
-      assert.deepEqual(authorities, []);
-    } finally {
-      agent.destroy();
-    }
-  });
-});
+}
 
 test("node CONNECT agents encode object-form HTTPS Unicode hosts", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
     try {
       await assert.rejects(
         readHttpsOptions({
@@ -641,15 +524,7 @@ test("node CONNECT agents ignore absolute-form paths for secure proxy decisions"
 
 test("node helper agents infer default HTTPS ports with a read-only zero stack trace limit", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
     const descriptor = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit")!;
     Object.defineProperty(Error, "stackTraceLimit", { ...descriptor, value: 0, writable: false });
     try {
@@ -664,15 +539,7 @@ test("node helper agents infer default HTTPS ports with a read-only zero stack t
 
 test("node helper agents infer default HTTPS ports with non-number stack trace limits", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
     const errorConstructor = Error as unknown as { stackTraceLimit: unknown };
     const originalStackTraceLimit = errorConstructor.stackTraceLimit;
     errorConstructor.stackTraceLimit = undefined;
@@ -688,15 +555,7 @@ test("node helper agents infer default HTTPS ports with non-number stack trace l
 
 test("node helper agents infer default HTTPS ports with custom stack formatters", async () => {
   await withConnectRecorder(async (proxyUrl, authorities) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined);
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined);
     const originalPrepareStackTrace = Error.prepareStackTrace;
     Error.prepareStackTrace = () => [];
     try {
@@ -717,38 +576,69 @@ test("managed mode times out stalled node:https CONNECT handshakes", async () =>
     });
     try {
       await assert.rejects(readHttps("https://example.test/allowed", { timeout: 50 }), /timed out/);
-      for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally {
       proxy.stop();
     }
   });
 });
 
+for (const [protocol, client, run] of [
+  ["http", http, withStalledTlsProxy],
+  ["https", https, withStalledConnectProxy],
+] as const) {
+  test(`bound ${protocol} request methods still work after socket handoff`, { timeout: 5_000 }, async () => {
+    const lab = await startProxyLab({ secureTarget: protocol === "https" });
+    const agent = createNodeProxyAgent(fixedProxy(lab.proxyUrl), undefined, protocol);
+    const req = client.request(lab.targetUrl, { agent, ...(lab.targetCa ? { ca: lab.targetCa } : {}) });
+    const setTimeout = req.setTimeout.bind(req);
+    const destroy = req.destroy.bind(req);
+    try {
+      await once(req, "socket");
+      setTimeout(3_000);
+      const timeout = req.socket?.timeout;
+      const cause = new Error("caller cancelled after handoff");
+      const failed = once(req, "error");
+      destroy(cause);
+      assert.deepEqual({ timeout, destroyed: req.destroyed }, { timeout: 3_000, destroyed: true });
+      assert.equal((await failed)[0], cause);
+    } finally {
+      req.on("error", () => {});
+      req.destroy();
+      agent.destroy();
+      await lab.close();
+    }
+  });
+
+  test(`pending ${protocol} cleanup preserves caller-installed request methods`, { timeout: 5_000 }, async () => {
+    await run(async (proxyUrl, activeSockets) => {
+      const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, protocol);
+      const req = client.get(`${protocol}://example.test/`, { agent });
+      const cause = new Error("caller cancelled the pending request");
+      const failed = once(req, "error");
+      const destroy = req.destroy.bind(req);
+      const setTimeout = req.setTimeout.bind(req);
+      req.destroy = destroy;
+      req.setTimeout = setTimeout;
+      try {
+        await waitForSocketCount(activeSockets, 1);
+        req.destroy(cause);
+        assert.equal((await failed)[0], cause);
+        assert.equal(req.destroy, destroy);
+        assert.equal(req.setTimeout, setTimeout);
+        await waitForSocketCount(activeSockets, 0);
+      } finally {
+        agent.destroy();
+      }
+    });
+  });
+}
+
 test("node CONNECT agent defaults omitted timeout to 30 seconds", async (t) => {
-  const originalSetTimeout = globalThis.setTimeout;
-  const observedTimeouts: number[] = [];
-  t.mock.method(
-    globalThis,
-    "setTimeout",
-    ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      observedTimeouts.push(delay ?? 0);
-      return originalSetTimeout(callback, delay === 30_000 ? 20 : delay, ...args);
-    }) as typeof setTimeout,
-  );
+  const observedTimeouts = shortenDefaultTimeout(t);
 
   await withStalledConnectProxy(async (proxyUrl) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "https");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "https");
     try {
       await assert.rejects(
         new Promise<void>((resolve, reject) => {
@@ -788,10 +678,7 @@ test("managed mode honors req.setTimeout during stalled node:https CONNECT hands
         }),
         /timeout|timed out/,
       );
-      for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally {
       proxy.stop();
     }
@@ -800,15 +687,7 @@ test("managed mode honors req.setTimeout during stalled node:https CONNECT hands
 
 test("node CONNECT agent clears pending timeouts when req.setTimeout disables them", async () => {
   await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "https");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "https");
     const req = https.get("https://example.test/allowed", { agent, timeout: 50 }, () => {});
     let requestError: Error | undefined;
     req.on("error", (error) => {
@@ -816,10 +695,7 @@ test("node CONNECT agent clears pending timeouts when req.setTimeout disables th
     });
     try {
       req.setTimeout(0);
-      for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 1);
+      await waitForSocketCount(activeSockets, 1);
 
       await new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -851,47 +727,27 @@ test("stopping an installation closes a stalled CONNECT from a patched HTTPS req
     const req = https.get("https://example.test/allowed");
     req.on("error", () => {});
     try {
-      for (let attempt = 0; attempt < 50 && activeSockets.size === 0; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      assert.equal(activeSockets.size, 1);
+      await waitForSocketCount(activeSockets, 1);
       handle.stop();
-      for (let attempt = 0; attempt < 50 && activeSockets.size > 0; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally { req.destroy(); handle.stop(); }
   });
 });
 
 test("node CONNECT agent destroys pending proxy sockets when the agent is destroyed", async () => {
   await withStalledConnectProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "https");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "https");
     const req = https.get("https://example.test/allowed", { agent }, () => {});
     const requestClosed = new Promise<void>((resolve) => {
       req.once("error", () => resolve());
       req.once("close", () => resolve());
     });
     try {
-      for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 1);
+      await waitForSocketCount(activeSockets, 1);
 
       agent.destroy();
 
-      for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
       await requestClosed;
     } finally {
       req.destroy();
@@ -902,22 +758,11 @@ test("node CONNECT agent destroys pending proxy sockets when the agent is destro
 
 test("node HTTP-forward agent destroys pending proxy sockets when the agent is destroyed", async () => {
   await withStalledTlsProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "http");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "http");
     const req = http.get("http://example.test/allowed", { agent }, () => {});
     const requestError = once(req, "error").then(([error]) => error as Error);
     try {
-      for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 1);
+      await waitForSocketCount(activeSockets, 1);
 
       agent.destroy();
 
@@ -928,10 +773,7 @@ test("node HTTP-forward agent destroys pending proxy sockets when the agent is d
         }),
       ]);
       assert.match(error.message, /agent was destroyed/);
-      for (let attempt = 0; attempt < 80 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally {
       req.destroy();
       agent.destroy();
@@ -940,27 +782,10 @@ test("node HTTP-forward agent destroys pending proxy sockets when the agent is d
 });
 
 test("node HTTP-forward agent defaults omitted timeout to 30 seconds", async (t) => {
-  const originalSetTimeout = globalThis.setTimeout;
-  const observedTimeouts: number[] = [];
-  t.mock.method(
-    globalThis,
-    "setTimeout",
-    ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      observedTimeouts.push(delay ?? 0);
-      return originalSetTimeout(callback, delay === 30_000 ? 20 : delay, ...args);
-    }) as typeof setTimeout,
-  );
+  const observedTimeouts = shortenDefaultTimeout(t);
 
   await withStalledTlsProxy(async (proxyUrl) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "http");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "http");
     try {
       await assert.rejects(
         new Promise<void>((resolve, reject) => {
@@ -983,15 +808,7 @@ test("node HTTP-forward agent defaults omitted timeout to 30 seconds", async (t)
 
 test("node HTTP-forward agent times out stalled proxy handshakes", async () => {
   await withStalledTlsProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "http");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "http");
     try {
       await assert.rejects(
         new Promise<void>((resolve, reject) => {
@@ -1002,10 +819,7 @@ test("node HTTP-forward agent times out stalled proxy handshakes", async () => {
         }),
         /timed out/,
       );
-      for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally {
       agent.destroy();
     }
@@ -1014,15 +828,7 @@ test("node HTTP-forward agent times out stalled proxy handshakes", async () => {
 
 test("node HTTP-forward agent honors req.setTimeout during stalled proxy handshakes", async () => {
   await withStalledTlsProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "http");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "http");
     try {
       await assert.rejects(
         new Promise<void>((resolve, reject) => {
@@ -1036,10 +842,7 @@ test("node HTTP-forward agent honors req.setTimeout during stalled proxy handsha
         }),
         /timeout|timed out/,
       );
-      for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 0);
+      await waitForSocketCount(activeSockets, 0);
     } finally {
       agent.destroy();
     }
@@ -1048,15 +851,7 @@ test("node HTTP-forward agent honors req.setTimeout during stalled proxy handsha
 
 test("node HTTP-forward agent clears pending timeouts when req.setTimeout disables them", async () => {
   await withStalledTlsProxy(async (proxyUrl, activeSockets) => {
-    const resolver: ProxyResolver = {
-      active: true,
-      describeProxy: () => proxyUrl,
-      explain: () => {
-        throw new Error("not used");
-      },
-      getProxyForUrl: () => proxyUrl,
-    };
-    const agent = createNodeProxyAgent(resolver, undefined, "http");
+    const agent = createNodeProxyAgent(fixedProxy(proxyUrl), undefined, "http");
     const req = http.get("http://example.test/allowed", { agent, timeout: 50 }, () => {});
     let requestError: Error | undefined;
     req.on("error", (error) => {
@@ -1064,10 +859,7 @@ test("node HTTP-forward agent clears pending timeouts when req.setTimeout disabl
     });
     try {
       req.setTimeout(0);
-      for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      assert.equal(activeSockets.size, 1);
+      await waitForSocketCount(activeSockets, 1);
 
       await new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -1097,10 +889,7 @@ test("node HTTP-forward helper agents cancel pending sockets when the request is
         req.once("close", () => resolve());
       });
       try {
-        for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        assert.equal(activeSockets.size, 1);
+        await waitForSocketCount(activeSockets, 1);
 
         req.destroy();
 
@@ -1110,10 +899,7 @@ test("node HTTP-forward helper agents cancel pending sockets when the request is
             setTimeout(() => reject(new Error("request remained pending after abort")), 500);
           }),
         ]);
-        for (let attempt = 0; attempt < 80 && activeSockets.size > 0; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        assert.equal(activeSockets.size, 0);
+        await waitForSocketCount(activeSockets, 0);
       } finally {
         req.destroy();
       }
@@ -3949,16 +3735,7 @@ test("CONNECT helper times out stalled proxy responses", async () => {
 });
 
 test("CONNECT helper defaults omitted timeout to 30 seconds", async (t) => {
-  const originalSetTimeout = globalThis.setTimeout;
-  const observedTimeouts: number[] = [];
-  t.mock.method(
-    globalThis,
-    "setTimeout",
-    ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      observedTimeouts.push(delay ?? 0);
-      return originalSetTimeout(callback, delay === 30_000 ? 20 : delay, ...args);
-    }) as typeof setTimeout,
-  );
+  const observedTimeouts = shortenDefaultTimeout(t);
 
   await withStalledConnectProxy(async (proxyUrl) => {
     await assert.rejects(
@@ -4049,18 +3826,12 @@ test("CONNECT helper aborts a stalled handshake and destroys its socket", async 
       timeoutMs: 10_000,
       signal: controller.signal,
     });
-    for (let attempt = 0; attempt < 20 && activeSockets.size === 0; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    assert.equal(activeSockets.size, 1);
+    await waitForSocketCount(activeSockets, 1);
 
     controller.abort(new Error("connect cancelled"));
 
     await assert.rejects(connecting, /connect cancelled/);
-    for (let attempt = 0; attempt < 20 && activeSockets.size > 0; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    assert.equal(activeSockets.size, 0);
+    await waitForSocketCount(activeSockets, 0);
   });
 });
 
@@ -4083,15 +3854,7 @@ test("CONNECT helper rejects proxy close before response", async () => {
       /closed before CONNECT response/,
     );
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      proxy.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    await proxy[Symbol.asyncDispose]();
   }
 });
 
