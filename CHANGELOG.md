@@ -2,17 +2,69 @@
 
 ## Unreleased
 
-- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+## 0.5.0 - 2026-12-21
+
+**Highlights:** Managed Fetch and Undici now tunnel through HTTPS proxies that negotiate HTTP/2. Security fixes keep ambiguous request targets on the proxy and preserve caller certificate checks.
+
+### Routing and security
+
+- Keep noncanonical raw request targets on the managed proxy when their normalized spelling matches a bypass.
+
+- Include low-level Undici query options in routing and bypass decisions.
+
+- Preserve caller HTTPS agent certificate checks, server names, and Node’s agent-over-request TLS option precedence.
+
+- Reject malformed success status codes in both CONNECT handshake paths.
+
+- Omit proxy-supplied reason phrases from raw CONNECT and Node HTTPS handshake errors while preserving the HTTP status code.
+
+- Reject malformed proxy credentials before opening a CONNECT connection so a proxy connection error cannot mask the configuration error.
+
+- Send password-only proxy credentials consistently through fetch and Node HTTP.
+
+- Read proxy TLS connection controls once so certificate verification uses the selected value throughout the handshake.
+
+- Read each proxy TLS trust option once when selecting an inline CA or CA file.
+
+- Keep standalone ambient agents available for other destinations when NO_PROXY exempts a particular hostname.
+
+- Honor explicit port zero in NO_PROXY destinations and exemptions.
+
+- Keep explicit port zero in the Node HTTP forward target and bypass decision.
+
+### Fetch, Undici and CONNECT
+
+- Allow managed Fetch and Undici dispatchers to open CONNECT tunnels through HTTPS proxies that negotiate HTTP/2.
+
+- Include the destination port in HTTP/2 CONNECT requests to HTTPS proxies when the destination uses its default port.
+
+- Preserve buffered Request bodies across redirects when using managed Fetch.
+
+- Keep the original POST body when fetch receives a Request and a null or undefined body override.
+
+- Preserve the request path when forwarding an Undici request whose origin ends in a slash.
+
+- Honor Undici header and body timeout defaults on forwarded requests, including per-request overrides.
+
+- Apply configured Undici address family selection and attempt timeouts when connecting to an HTTP or HTTPS proxy.
+
+- Honor long CONNECT handshake deadlines without reducing them to a one-millisecond timer.
+
+- A TLS proxy that closes before its handshake completes now rejects CONNECT without raising an uncaught socket error.
+
+- Honor synchronous cancellation during CONNECT option resolution and socket creation.
+
+- Preserve Undici handler receivers without reading callback names or lengths during dispatch.
+
+- Release Undici request signals and report errors through the caller’s handler when routing fails before dispatch.
+
+### Node requests
 
 - Keep Node request `setTimeout()` and `destroy()` methods bound during proxy setup working after the socket is assigned.
 
-- Fail the coverage check when Node cannot report its supported flags.
+- Preserve the caller's abort reason and skip routing when a Node request starts with an already-aborted signal.
 
-- Preserve fenced examples through the end of a documentation page and keep language-tagged fence lines and documentation directives literal inside examples.
-
-- Restore missing or inherited Fetch globals on stop or installation rollback, including values held by inherited setters.
-
-- Handle rejected promises from event observers during installation, routing decisions, and shutdown.
+- Close outstanding Node request agents when stopping or replacing an installation, including stalled CONNECT handshakes.
 
 - Close requests retired during proxy child selection or forward-header preparation before handing them to the native Node agent.
 
@@ -22,73 +74,63 @@
 
 - Close all Node proxy child agents on destroy when resolving connection options starts another request on the same route.
 
-- Reject compatible reuse throughout global restoration, including synchronous calls from host setters.
-
-- Reject malformed proxy credentials before opening a CONNECT connection so a proxy connection error cannot mask the configuration error.
-
-- Include the destination port in HTTP/2 CONNECT requests to HTTPS proxies when the destination uses its default port.
-
-- Preserve Undici handler receivers without reading callback names or lengths during dispatch.
-
-- Notify remaining queued dispatcher requests when another request’s cleanup listener throws.
-
-- Keep the original shutdown reason and prevent a new TLS connection when a queued request’s cleanup callback throws.
-
-- Retire the upgraded proxy connection when dispatcher destruction interrupts the origin TLS handshake after CONNECT.
-
-- Close pending direct TLS connections when an Undici dispatcher is destroyed during its handshake.
-
-- Release Undici request signals and report errors through the caller’s handler when routing fails before dispatch.
-
-- Report rejected asynchronous runtime cleanup to the installation’s event observer.
-
-- Retry unfinished runtime cleanup after an owned agent throws during stop, and refuse compatible reuse until cleanup completes.
-
-- Preserve the request path when forwarding an Undici request whose origin ends in a slash.
-
-- Allow managed Fetch and Undici dispatchers to open CONNECT tunnels through HTTPS proxies that negotiate HTTP/2.
-
-- Preserve buffered Request bodies across redirects when using managed Fetch.
-
-- Release tracked Undici pools when callers destroy them directly, and preserve native shutdown completion values.
-
-- Allow a direct Undici helper to abort a held request when destruction escalates a graceful close.
-
-- Keep the first dispatcher destruction reason and promise when a request error handler reenters shutdown.
-
-- Preserve the caller's destruction error on in-flight requests routed through an Undici proxy.
-
-- Honor Undici header and body timeout defaults on forwarded requests, including per-request overrides.
-
-- Apply configured Undici address family selection and attempt timeouts when connecting to an HTTP or HTTPS proxy.
-
-- Preserve the caller's abort reason and skip routing when a Node request starts with an already-aborted signal.
-
-- Honor long CONNECT handshake deadlines without reducing them to a one-millisecond timer.
-
-- Omit proxy-supplied reason phrases from raw CONNECT and Node HTTPS handshake errors while preserving the HTTP status code.
-
-- A TLS proxy that closes before its handshake completes now rejects CONNECT without raising an uncaught socket error.
-
-- Ambient Node agents read only connection controls used by the selected proxy protocol when caching a child agent.
-
-- Read proxy TLS connection controls once so certificate verification uses the selected value throughout the handshake.
-
-- Honor synchronous cancellation during CONNECT option resolution and socket creation.
-
-- Snapshot Undici protocol and connection options consistently for installation and compatible reuse.
-
-- Read each proxy TLS trust option once when selecting an inline CA or CA file.
-
-- Reject compatible reuse when the installation stops or changes during its compatibility check.
+- Release the per-request proxy agent when Node rejects a request during construction.
 
 - Detect the caller protocol for dual HTTP/HTTPS helper agents without changing application stack trace settings.
 
-- Close outstanding Node request agents when stopping or replacing an installation, including stalled CONNECT handshakes.
+- Ambient Node agents read only connection controls used by the selected proxy protocol when caching a child agent.
 
-- Release the per-request proxy agent when Node rejects a request during construction.
+### Installation and shutdown
+
+- Coordinate active installs across separately loaded copies of Proxyline in the same JavaScript realm.
+
+- Throw `RUNTIME_STOPPED` when a Node request method captured during installation is called after stop or replacement.
+
+- Report rejected asynchronous runtime cleanup to the installation’s event observer.
+
+- Handle rejected promises from event observers during installation, routing decisions, and shutdown.
+
+- Restore only globals still owned by Proxyline, including after a partial installation.
+
+- Restore missing or inherited Fetch globals on stop or installation rollback, including values held by inherited setters.
+
+- Allow stop to retry a temporarily locked global before a later install takes ownership.
+
+- Retry unfinished runtime cleanup after an owned agent throws during stop, and refuse compatible reuse until cleanup completes.
+
+- Reject compatible reuse throughout global restoration, including synchronous calls from host setters.
+
+- Reject compatible reuse when the installation stops or changes during its compatibility check.
+
+- Read replacement CA configuration before stopping an active runtime.
 
 - Read routing and observer options before replacing a live installation, and keep their values stable for the handle lifetime.
+
+- Snapshot Undici protocol and connection options consistently for installation and compatible reuse.
+
+- Compare effective Undici settings at install time so property order and subsequent option mutations cannot change reuse decisions.
+
+- Keep dispatcher children reachable while closing so destruction can interrupt in-flight work.
+
+- Allow a direct Undici helper to abort a held request when destruction escalates a graceful close.
+
+- Preserve the caller's destruction error on in-flight requests routed through an Undici proxy.
+
+- Keep the first dispatcher destruction reason and promise when a request error handler reenters shutdown.
+
+- Release tracked Undici pools when callers destroy them directly, and preserve native shutdown completion values.
+
+- Close pending direct TLS connections when an Undici dispatcher is destroyed during its handshake.
+
+- Retire the upgraded proxy connection when dispatcher destruction interrupts the origin TLS handshake after CONNECT.
+
+- Keep the original shutdown reason and prevent a new TLS connection when a queued request’s cleanup callback throws.
+
+- Notify remaining queued dispatcher requests when another request’s cleanup listener throws.
+
+### Documentation and development
+
+- Preserve fenced examples through the end of a documentation page and keep language-tagged fence lines and documentation directives literal inside examples.
 
 - Validate same-page anchor links when building the documentation site.
 
@@ -96,37 +138,13 @@
 
 - Honor docs frontmatter and permalinks with Windows line endings.
 
-- Keep standalone ambient agents available for other destinations when NO_PROXY exempts a particular hostname.
+- Fail the coverage check when Node cannot report its supported flags.
 
-- Include low-level Undici query options in routing and bypass decisions.
-
-- Allow stop to retry a temporarily locked global before a later install takes ownership.
-
-- Keep noncanonical raw request targets on the managed proxy when their normalized spelling matches a bypass.
-
-- Restore only globals still owned by Proxyline, including after a partial installation.
-
-- Coordinate active installs across separately loaded copies of Proxyline in the same JavaScript realm.
-
-- Compare effective Undici settings at install time so property order and subsequent option mutations cannot change reuse decisions.
-
-- Read replacement CA configuration before stopping an active runtime.
-
-- Keep dispatcher children reachable while closing so destruction can interrupt in-flight work.
-
-- Keep explicit port zero in the Node HTTP forward target and bypass decision.
-
-- Keep the original POST body when fetch receives a Request and a null or undefined body override.
-
-- Preserve caller HTTPS agent certificate checks, server names, and Node’s agent-over-request TLS option precedence.
-
-- Reject malformed success status codes in both CONNECT handshake paths.
-
-- Send password-only proxy credentials consistently through fetch and Node HTTP.
-
-- Honor explicit port zero in NO_PROXY destinations and exemptions.
+- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 
 - Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.
+
+Thanks to @vincentkoc for the proxy routing, TLS, and runtime fixes.
 
 ## 0.4.3 - 2026-11-15
 
