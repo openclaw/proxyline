@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+
 - Keep Node request `setTimeout()` and `destroy()` methods bound during proxy setup working after the socket is assigned.
 
 - Fail the coverage check when Node cannot report its supported flags.
