@@ -141,7 +141,7 @@ body:not(.home) .doc>h1:first-child{display:none}
 .doc pre .copy.copied{background:var(--accent);border-color:var(--accent);opacity:1}
 .doc blockquote{margin:1.4em 0;padding:10px 16px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;color:var(--text)}
 .doc blockquote p:last-child{margin-bottom:0}
-.doc table{width:100%;border-collapse:collapse;margin:1.2em 0;font-size:.92em}
+.doc table{width:100%;overflow-wrap:anywhere;border-collapse:collapse;margin:1.2em 0;font-size:.92em}
 .doc th,.doc td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
 .doc th{font-weight:600;color:var(--ink);background:var(--line-soft);border-bottom:1px solid var(--line)}
 .doc hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
@@ -154,7 +154,7 @@ body:not(.home) .doc>h1:first-child{display:none}
 .toc a.active{color:var(--accent);border-left-color:var(--accent);font-weight:500}
 .toc-l3{padding-left:22px!important;font-size:.94em}
 @media(max-width:1179px){.toc{display:none}}
-.page-nav{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:48px;border-top:1px solid var(--line);padding-top:20px}
+.page-nav{display:grid;overflow-wrap:anywhere;grid-template-columns:1fr 1fr;gap:14px;margin-top:48px;border-top:1px solid var(--line);padding-top:20px}
 .page-nav>a{display:block;border:1px solid var(--line);background:var(--paper);border-radius:9px;padding:13px 16px;text-decoration:none;color:var(--text);transition:border-color .15s,transform .15s,box-shadow .15s,background-color .18s}
 .page-nav>a:hover{border-color:var(--accent);text-decoration:none;color:var(--ink)}
 .page-nav small{display:block;color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:0;margin-bottom:5px;font-weight:600}
@@ -186,7 +186,7 @@ body:not(.home) .doc>h1:first-child{display:none}
 @media(max-width:520px){
   main{padding:60px 14px 48px}
   .doc pre{margin-left:-14px;margin-right:-14px;border-radius:0;border-left:0;border-right:0}
-  .home-install{flex-wrap:wrap}
+  .home-install code{white-space:normal;overflow-wrap:anywhere}
 }
 `;
 }

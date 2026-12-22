@@ -49,6 +49,45 @@ function undiciAgentOptions(dispatcher: Dispatcher): Record<string, unknown> {
   return (dispatcher as unknown as Record<symbol, unknown>)[optionsSymbol] as Record<string, unknown>;
 }
 
+test("missing or invalid modes cannot replace a managed runtime", (t) => {
+  const proxy = installGlobalProxy({ mode: "managed", proxyUrl: "http://proxy.example" });
+  t.after(() => proxy.stop());
+  for (const mode of [undefined, null, "", "   ", "typo"]) {
+    assert.throws(
+      () => installProxyline({ mode: mode as "managed", ifActive: "replace" }),
+      { code: "INVALID_PROXY_MODE" },
+    );
+  }
+  assert.equal(proxy.explain("https://example.test").kind, "proxied");
+});
+
+test("invalid surfaces are rejected before registering or running a bypass", (t) => {
+  const proxy = installProxyline({ mode: "managed", proxyUrl: "http://proxy.example" });
+  t.after(() => proxy.stop());
+  const url = "https://example.test";
+  for (const value of [null, "", "   ", "typo"]) {
+    const registration = { url, surface: value as "undici" };
+    const error = { code: "INVALID_PROXY_SURFACE" };
+    assert.throws(() => proxy.explain(url, registration), error);
+    assert.throws(() => proxy.registerBypass(registration), error);
+    assert.throws(() => proxy.withBypass(registration, () => assert.fail()), error);
+  }
+  assert.equal(proxy.explain(url).surface, "unknown");
+  assert.equal(proxy.withBypass({ url }, () => proxy.explain(url).kind), "direct");
+});
+
+test("ambient helpers distinguish omitted and invalid protocols", () => {
+  withProxyEnv({ HTTPS_PROXY: "http://proxy.example" }, () => {
+    assert.equal(hasAmbientNodeProxyConfigured(), true);
+    for (const value of [null, "", "   ", "typo"]) {
+      const options = { protocol: value as "https" };
+      const error = { code: "INVALID_AMBIENT_PROTOCOL" };
+      assert.throws(() => hasAmbientNodeProxyConfigured(options), error);
+      assert.throws(() => createAmbientNodeProxyAgent(options), error);
+    }
+  });
+});
+
 test("managed mode requires an explicit proxy URL", () => {
   assert.throws(
     () => installProxyline({ mode: "managed" }),

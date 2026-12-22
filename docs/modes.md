@@ -2,6 +2,8 @@
 
 Proxyline models two safety postures. The `mode` option selects one explicitly — there is no implicit fallback between them.
 
+A missing, blank, or unsupported mode throws `INVALID_PROXY_MODE` before installation. An existing runtime stays active even if the invalid configuration requests replacement.
+
 ## Managed
 
 Managed mode treats proxy routing as a security policy.
