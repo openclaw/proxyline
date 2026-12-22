@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-22
+
+**Highlights:** A security fix prevents accidental ambient routing. JavaScript callers must pass `mode: "ambient"` for environment settings or `mode: "managed"` with `proxyUrl` for a fixed proxy. A missing or blank `mode` now throws `INVALID_PROXY_MODE` and leaves any active proxy in place.
+
 ### Fixed
 
 - Reject missing or invalid routing modes before replacing an active proxy. Report blank or unsupported surfaces and ambient helper protocols while keeping documented defaults for omitted options.
