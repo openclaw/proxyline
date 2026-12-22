@@ -84,6 +84,9 @@ class ProxylineError extends Error {
 
 Codes:
 
+- `INVALID_PROXY_MODE` — installation requires an explicit `"managed"` or `"ambient"` mode.
+- `INVALID_PROXY_SURFACE` — `explain`, `registerBypass` or `withBypass` received a blank or unsupported surface. Omit the surface for the default behavior.
+- `INVALID_AMBIENT_PROTOCOL` — the ambient Node helper received a protocol other than `"http"` or `"https"`. Omit it to select `"https"`.
 - `MANAGED_PROXY_URL_REQUIRED` — `mode: "managed"` was used without `proxyUrl`.
 - `UNSUPPORTED_PROXY_PROTOCOL` — proxy URL scheme is not `http://` or `https://`.
 - `RUNTIME_ALREADY_ACTIVE` — another Proxyline runtime is already installed.

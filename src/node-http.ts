@@ -886,7 +886,10 @@ export function hasAmbientNodeProxyConfigured(
   options: AmbientNodeProxyAgentOptions = {},
 ): boolean {
   const env = options.env ?? readProxyEnv();
-  const protocol = options.protocol ?? "https";
+  const { protocol = "https" } = options;
+  if (protocol !== "http" && protocol !== "https") {
+    throw new ProxylineError("INVALID_AMBIENT_PROTOCOL", 'Ambient protocol must be "http" or "https".');
+  }
   const exemptions = readProxyEnvValue(env, "no_proxy")?.split(/[,\s]+/);
   return !exemptions?.includes("*") && configuredProxyForProtocol(env, protocol + ":") !== undefined;
 }
@@ -895,7 +898,7 @@ export function createAmbientNodeProxyAgent(
   options: AmbientNodeProxyAgentOptions = {},
 ): ProxylineNodeProxyAgent | undefined {
   const env = options.env ?? readProxyEnv();
-  const protocol = options.protocol ?? "https";
+  const { protocol = "https" } = options;
   if (!hasAmbientNodeProxyConfigured({ env, protocol })) {
     return undefined;
   }

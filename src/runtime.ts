@@ -46,7 +46,6 @@ import {
   resolveProxyAuthorization,
 } from "./shared.js";
 import type {
-  ProxylineBypassRegistration,
   ProxylineBypassPolicy,
   ProxylineEvent,
   ProxylineHandle,
@@ -296,10 +295,21 @@ function shouldBypassManagedProxy(
   return bypassPolicy({ surface, url: formatUrl(url) });
 }
 
+const surfaces = new Set<ProxylineSurface>([
+  "node-http", "node-https", "undici", "websocket", "connect", "unknown",
+]);
+
+function checkedSurface(surface: ProxylineSurface | undefined): ProxylineSurface | undefined {
+  if (surface !== undefined && !surfaces.has(surface)) {
+    throw new ProxylineError("INVALID_PROXY_SURFACE", "Expected a supported Proxyline surface.");
+  }
+  return surface;
+}
+
 type DynamicBypassRegistry = {
-  add: (registration: ProxylineBypassRegistration) => () => void;
+  add: (key: string) => () => void;
   has: (url: string | URL, surface: ProxylineSurface) => boolean;
-  runScoped: <T>(registration: ProxylineBypassRegistration, run: () => T) => T;
+  runScoped: <T>(key: string, run: () => T) => T;
 };
 
 function bypassKey(url: string | URL, surface: ProxylineSurface | undefined): string {
@@ -315,8 +325,7 @@ function createDynamicBypassRegistry(): DynamicBypassRegistry {
       (scoped.has(bypassKey(url, surface)) || scoped.has(bypassKey(url, undefined)));
   };
   return {
-    add: (registration) => {
-      const key = bypassKey(registration.url, registration.surface);
+    add: (key) => {
       counts.set(key, (counts.get(key) ?? 0) + 1);
       let stopped = false;
       return () => {
@@ -336,10 +345,10 @@ function createDynamicBypassRegistry(): DynamicBypassRegistry {
       hasScopedBypass(url, surface) ||
       (counts.get(bypassKey(url, surface)) ?? 0) > 0 ||
       (counts.get(bypassKey(url, undefined)) ?? 0) > 0,
-    runScoped: (registration, run) => {
+    runScoped: (key, run) => {
       const inherited = scopedBypasses.getStore();
       const scoped = new Set(inherited);
-      scoped.add(bypassKey(registration.url, registration.surface));
+      scoped.add(key);
       return scopedBypasses.run(scoped, run);
     },
   };
@@ -1238,8 +1247,11 @@ function restoreAndDestroyRuntime(runtime: RuntimeInstall): void {
 }
 
 export function installProxyline(options: ProxylineOptions): ProxylineHandle {
+  const mode = options?.mode;
+  if (mode !== "managed" && mode !== "ambient") {
+    throw new ProxylineError("INVALID_PROXY_MODE", 'Proxyline mode must be "managed" or "ambient".');
+  }
   const state = runtimeState();
-  const mode = options.mode;
   const proxyUrl = mode === "managed" ? normalizeProxyUrl(options.proxyUrl) : undefined;
   const ambientEnv = proxyUrl === undefined ? readProxyEnv() : undefined;
   if (mode === "managed" && proxyUrl === undefined) {
@@ -1313,23 +1325,25 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
         : new RoutingDispatcher(resolver, { proxyCa, undici }),
     createWebSocketAgent: createNodeAgent,
     explain: (url, explainOptions) => {
+      const surface = checkedSurface(explainOptions?.surface) ?? "unknown";
       const decision =
         stopped
           ? {
               kind: "direct" as const,
               reason: "runtime-stopped",
-              surface: explainOptions?.surface ?? "unknown",
+              surface,
               url: formatUrl(url),
             }
-          : resolver.explain(url, explainOptions?.surface ?? "unknown");
+          : resolver.explain(url, surface);
       emit(onEvent, { type: "decision", decision });
       return decision;
     },
-    registerBypass: (registration) => {
+    registerBypass: ({ url, surface }) => {
+      const key = bypassKey(url, checkedSurface(surface));
       if (stopped || proxyUrl === undefined) {
         return () => {};
       }
-      return dynamicBypasses.add(registration);
+      return dynamicBypasses.add(key);
     },
     stop: () => {
       if (stopped) {
@@ -1344,11 +1358,12 @@ export function installProxyline(options: ProxylineOptions): ProxylineHandle {
       }
       emit(onEvent, { type: "runtime.stopped", mode });
     },
-    withBypass: (registration, run) => {
+    withBypass: ({ url, surface }, run) => {
+      const key = bypassKey(url, checkedSurface(surface));
       if (stopped || proxyUrl === undefined) {
         return run();
       }
-      return dynamicBypasses.runScoped(registration, run);
+      return dynamicBypasses.runScoped(key, run);
     },
   };
 

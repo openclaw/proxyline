@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Reject missing or invalid routing modes before replacing an active proxy. Report blank or unsupported surfaces and ambient helper protocols while keeping documented defaults for omitted options.
+- Keep the install command, copy button and documentation tables readable on narrow screens.
+
 ## 0.5.0 - 2026-12-21
 
 **Highlights:** Managed Fetch and Undici now tunnel through HTTPS proxies that negotiate HTTP/2. Security fixes keep ambiguous request targets on the proxy and preserve caller certificate checks.
