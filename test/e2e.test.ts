@@ -274,6 +274,59 @@ for (const transport of ["forward", "connect"] as const) {
   });
 }
 
+test("the proxy lab relays a final CONNECT write after the target ends its response", async () => {
+  const lab = await startProxyLab();
+  const target = net.createServer({ allowHalfOpen: true });
+  const sockets = new Set<net.Socket>();
+  const signal = AbortSignal.timeout(5_000);
+  try {
+    target.listen(0, "127.0.0.1");
+    await once(target, "listening", { signal });
+    const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`;
+    lab.allowLoopbackAuthority(authority);
+
+    const receive = async () => {
+      const [upstream] = await once(target, "connection", { signal }) as [net.Socket];
+      sockets.add(upstream);
+      let body = "";
+      upstream.setEncoding("utf8");
+      upstream.on("data", (chunk: string) => {
+        body += chunk;
+        if (!upstream.writableEnded) upstream.end("reply");
+      });
+      await once(upstream, "end", { signal });
+      return body;
+    };
+    const send = async () => {
+      const proxy = new URL(lab.proxyUrl);
+      const req = http.request(proxy, {
+        method: "CONNECT",
+        path: authority,
+        signal,
+        createConnection: () => net.connect({
+          host: proxy.hostname, port: Number(proxy.port), allowHalfOpen: true,
+        }),
+      });
+      req.end();
+      const [res, tunnel] = await once(req, "connect", { signal }) as [http.IncomingMessage, net.Socket];
+      sockets.add(tunnel);
+      assert.equal(res.statusCode, 200);
+      let reply = "";
+      tunnel.setEncoding("utf8");
+      tunnel.on("data", (chunk: string) => { reply += chunk; });
+      tunnel.write("request");
+      await once(tunnel, "end", { signal });
+      assert.equal(reply, "reply");
+      tunnel.end("receipt");
+    };
+    const [body] = await Promise.all([receive(), send()]);
+    assert.equal(body, "requestreceipt");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([target[Symbol.asyncDispose](), lab.close()]);
+  }
+});
+
 test("ambient mode routes node:http through HTTP_PROXY", async () => {
   const lab = await startProxyLab();
   const proxy = withProxyEnv({ HTTP_PROXY: lab.proxyUrl }, () =>
