@@ -274,6 +274,33 @@ for (const transport of ["forward", "connect"] as const) {
   });
 }
 
+test("closing the proxy lab destroys an upstream CONNECT socket that is still opening", async (t) => {
+  const lab = await startProxyLab();
+  const pending = new net.Socket();
+  t.after(() => { pending.destroy(); });
+  const signal = AbortSignal.timeout(5_000);
+  let tunnel: Duplex | undefined;
+  try {
+    const req = http.request(lab.proxyUrl, { method: "CONNECT", path: new URL(lab.targetUrl).host, signal });
+    req.end();
+    const [res, socket] = await once(req, "connect", { signal }) as [http.IncomingMessage, Duplex];
+    tunnel = socket;
+    assert.equal(res.statusCode, 200);
+    const dial = new EventEmitter();
+    const started = once(dial, "start", { signal });
+    t.mock.method(net, "connect", () => {
+      dial.emit("start");
+      return pending;
+    });
+    socket.write("request");
+    await started;
+  } finally {
+    await lab.close();
+    tunnel?.destroy();
+  }
+  assert.equal(pending.destroyed, true);
+});
+
 test("the proxy lab relays a final CONNECT write after the target ends its response", async () => {
   const lab = await startProxyLab();
   const target = net.createServer({ allowHalfOpen: true });

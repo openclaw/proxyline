@@ -297,7 +297,6 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
     const relayToUpstream = (path: string): void => {
       decided = true;
       const nextUpstreamSocket = net.connect({ host: targetHost, port: targetPort, allowHalfOpen: true }, () => {
-        trackSocket(nextUpstreamSocket);
         upstreamReady = true;
         events.push({ type: "allow_connect", authority, path });
         for (const pending of pendingChunks) {
@@ -309,6 +308,7 @@ export async function startProxyLab(options: ProxyLabOptions = {}): Promise<Prox
         nextUpstreamSocket.pipe(clientSocket);
       });
 
+      trackSocket(nextUpstreamSocket);
       upstreamSocket = nextUpstreamSocket;
       nextUpstreamSocket.on("error", (err) => {
         events.push({ type: "error", authority, message: err.message });
