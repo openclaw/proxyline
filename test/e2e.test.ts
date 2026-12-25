@@ -2483,15 +2483,23 @@ test("managed mode preserves caller-provided HTTPS agent TLS options while forci
   const unrelatedAgent = new https.Agent({ ca: unrelatedCa });
   try {
     const url = `${lab.targetUrl}/allowed`;
+    const authority = new URL(url).host;
+    const assertTunnelSince = (start: number) => {
+      const tunnels = lab.events.slice(start).filter((event) => event.type === "connect");
+      assert.deepEqual(tunnels.map((event) => event.authority), [authority]);
+    };
     for (const options of [{ agent: callerAgent }, { agent: callerAgent, ca: unrelatedCa }]) {
-      const allowed = await readHttps(url, options);
+      const start = lab.events.length;
+      const allowed = await readHttps(url, { ...options, headers: { connection: "close" } });
+      assertTunnelSince(start);
       assert.equal(allowed.status, 200);
       assert.equal(allowed.body, "allowed via target\n");
     }
+    const start = lab.events.length;
     await assert.rejects(readHttps(url, { agent: unrelatedAgent, ca: lab.targetCa }), {
       code: "DEPTH_ZERO_SELF_SIGNED_CERT",
     });
-    assert.ok(lab.events.some((event) => event.type === "connect"));
+    assertTunnelSince(start);
   } finally {
     unrelatedAgent.destroy();
     callerAgent.destroy();
