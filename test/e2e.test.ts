@@ -2477,14 +2477,23 @@ test("managed mode preserves caller-provided HTTPS agent TLS options while forci
   const lab = await startProxyLab({ secureTarget: true });
   assert.ok(lab.targetCa);
   const proxy = installGlobalProxy({ mode: "managed", proxyUrl: lab.proxyUrl });
+  const unrelatedCa = tls.rootCertificates[0];
+  assert.ok(unrelatedCa);
   const callerAgent = new https.Agent({ ca: lab.targetCa });
+  const unrelatedAgent = new https.Agent({ ca: unrelatedCa });
   try {
-    const allowed = await readHttps(`${lab.targetUrl}/allowed`, { agent: callerAgent });
-
-    assert.equal(allowed.status, 200);
-    assert.equal(allowed.body, "allowed via target\n");
+    const url = `${lab.targetUrl}/allowed`;
+    for (const options of [{ agent: callerAgent }, { agent: callerAgent, ca: unrelatedCa }]) {
+      const allowed = await readHttps(url, options);
+      assert.equal(allowed.status, 200);
+      assert.equal(allowed.body, "allowed via target\n");
+    }
+    await assert.rejects(readHttps(url, { agent: unrelatedAgent, ca: lab.targetCa }), {
+      code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+    });
     assert.ok(lab.events.some((event) => event.type === "connect"));
   } finally {
+    unrelatedAgent.destroy();
     callerAgent.destroy();
     proxy.stop();
     await lab.close();
