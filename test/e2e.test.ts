@@ -274,12 +274,15 @@ for (const transport of ["forward", "connect"] as const) {
   });
 }
 
-test("closing the proxy lab destroys an upstream CONNECT socket that is still opening", async (t) => {
+test("closing the proxy lab destroys an upstream CONNECT socket that is still opening", { timeout: 5_000 }, async (t) => {
   const lab = await startProxyLab();
   const pending = new net.Socket();
-  t.after(() => { pending.destroy(); });
-  const signal = AbortSignal.timeout(5_000);
+  const { signal } = t;
   let tunnel: Duplex | undefined;
+  t.after(() => {
+    tunnel?.destroy();
+    pending.destroy();
+  });
   try {
     const req = http.request(lab.proxyUrl, { method: "CONNECT", path: new URL(lab.targetUrl).host, signal });
     req.end();
@@ -296,7 +299,6 @@ test("closing the proxy lab destroys an upstream CONNECT socket that is still op
     await started;
   } finally {
     await lab.close();
-    tunnel?.destroy();
   }
   assert.equal(pending.destroyed, true);
 });
