@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the coverage matrix, package checks, and docs build on pushes to `integration/qualify-*` so maintainers can verify a commit before landing it on `main`.
+
 ## 0.5.1 - 2026-12-22
 
 **Highlights:** A security fix prevents accidental ambient routing. JavaScript callers must pass `mode: "ambient"` for environment settings or `mode: "managed"` with `proxyUrl` for a fixed proxy. A missing or blank `mode` now throws `INVALID_PROXY_MODE` and leaves any active proxy in place.

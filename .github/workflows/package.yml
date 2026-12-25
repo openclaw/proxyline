@@ -3,7 +3,9 @@ name: package
 on:
   pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+      - integration/qualify-*
   workflow_dispatch:
 
 permissions:
@@ -50,3 +52,7 @@ jobs:
 
       - name: Dry-run package
         run: pnpm package:dry-run
+
+      - name: Build docs site for qualification
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integration/qualify-')
+        run: pnpm docs:build
