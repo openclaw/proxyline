@@ -15,7 +15,6 @@ export class ProxylineError extends Error {
   }
 }
 
-/** Decode proxy userinfo; invalid percent-encoding must not throw URIError mid-CONNECT. */
 export function decodeProxyUserinfoComponent(value: string): string {
   try {
     return decodeURIComponent(value);

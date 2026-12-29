@@ -18,15 +18,8 @@ export type OpenProxyConnectTunnelOptions = Readonly<{
   signal?: AbortSignal;
 }>;
 
-/** Default CONNECT handshake budget when `timeoutMs` is omitted. */
 export const DEFAULT_PROXY_CONNECT_TIMEOUT_MS = 30_000;
 
-/**
- * Resolve the CONNECT timeout to apply.
- * - `undefined` → default 30s
- * - `<= 0` → no timeout (unbounded)
- * - positive → truncated milliseconds
- */
 export function resolveProxyConnectTimeoutMs(timeoutMs: number | undefined): number | undefined {
   if (timeoutMs === undefined) {
     return DEFAULT_PROXY_CONNECT_TIMEOUT_MS;
